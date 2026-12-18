@@ -217,20 +217,22 @@ export function processDownstreamResult(params: {
     return result;
   }
 
-  const initialSummary = buildSievedSummary({
-    cacheId: "__pending__",
+  const cacheId = cache.reserveId();
+  const summary = buildSievedSummary({
+    cacheId,
     rawText: combinedText,
     rawTokens,
     ttlMinutes,
   });
 
   const entry = cache.set({
+    id: cacheId,
     toolName,
     rawText: combinedText,
-    parsedJson: initialSummary.parsedJson,
-    isJson: initialSummary.isJson,
+    parsedJson: summary.parsedJson,
+    isJson: summary.isJson,
     rawTokens,
-    summaryTokens: initialSummary.summaryTokens,
+    summaryTokens: summary.summaryTokens,
   });
 
   // If the payload exceeds maxCacheBytes, pass through rather than returning a dead cache ID.
@@ -239,22 +241,14 @@ export function processDownstreamResult(params: {
     return result;
   }
 
-  const finalSummary = buildSievedSummary({
-    cacheId: entry.id,
-    rawText: combinedText,
-    rawTokens,
-    ttlMinutes,
-  });
-  entry.summaryTokens = finalSummary.summaryTokens;
-
-  stats.recordSieved(rawTokens, finalSummary.summaryTokens);
+  stats.recordSieved(rawTokens, summary.summaryTokens);
 
   return {
     ...result,
     content: [
       {
         type: "text" as const,
-        text: finalSummary.summaryText,
+        text: summary.summaryText,
       },
       ...nonTextBlocks,
     ],
@@ -316,7 +310,7 @@ export class SieveProxy {
       const { name, arguments: args = {} } = request.params;
 
       if (name === "sieve_query") {
-        const res = handleSieveQuery(
+        const res = await handleSieveQuery(
           {
             id: String(args.id ?? ""),
             expr: String(args.expr ?? ""),
@@ -440,22 +434,28 @@ export class SieveProxy {
         this.toolMap.delete(key);
       }
     }
-    const { tools } = await client.listTools();
-    for (const tool of tools) {
-      const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
-      const existing = this.toolMap.get(namespacedName);
-      if (existing && existing.serverName !== serverName) {
-        process.stderr.write(
-          `[mcp-siphon] Warning: tool name collision on "${namespacedName}" (between "${existing.serverName}" and "${serverName}")\n`
-        );
+
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools(cursor ? { cursor } : undefined);
+      for (const tool of page.tools) {
+        const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
+        const existing = this.toolMap.get(namespacedName);
+        if (existing && existing.serverName !== serverName) {
+          process.stderr.write(
+            `[mcp-siphon] Warning: tool name collision on "${namespacedName}" (keeping "${existing.serverName}", skipping "${serverName}")\n`
+          );
+          continue;
+        }
+        this.toolMap.set(namespacedName, {
+          namespacedName,
+          serverName,
+          originalName: tool.name,
+          tool,
+        });
       }
-      this.toolMap.set(namespacedName, {
-        namespacedName,
-        serverName,
-        originalName: tool.name,
-        tool,
-      });
-    }
+      cursor = page.nextCursor;
+    } while (cursor);
   }
 
   private async connectDownstream(

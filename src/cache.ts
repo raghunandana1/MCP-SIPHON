@@ -55,7 +55,7 @@ export class SieveCache {
     this.maxBytes = maxBytes;
   }
 
-  private generateId(): string {
+  reserveId(): string {
     let id: string;
     do {
       id = `out_${randomBytes(2).toString("hex")}`;
@@ -69,6 +69,7 @@ export class SieveCache {
   }
 
   set(params: {
+    id?: string;
     toolName: string;
     rawText: string;
     parsedJson?: unknown;
@@ -106,7 +107,7 @@ export class SieveCache {
     }
 
     const createdAt = this.now();
-    const id = this.generateId();
+    const id = params.id ?? this.reserveId();
     const entry: CacheEntry = {
       id,
       toolName: params.toolName,
@@ -209,14 +210,8 @@ export class StatsTracker {
     activeCacheEntries: number,
     activeCacheBytes = 0
   ): SieveStatsSnapshot {
-    const grossTokensSaved = Math.max(
-      0,
-      this.rawTokensTotal - this.summaryTokensTotal
-    );
-    const netTokensSaved = Math.max(
-      0,
-      grossTokensSaved - this.helperTokensReturned
-    );
+    const grossTokensSaved = this.rawTokensTotal - this.summaryTokensTotal;
+    const netTokensSaved = grossTokensSaved - this.helperTokensReturned;
 
     return {
       totalToolCalls: this.totalToolCalls,

@@ -244,7 +244,7 @@ describe("processDownstreamResult & helper tools", () => {
     const cacheId = match![1];
 
     // Valid JMESPath
-    const qRes = handleSieveQuery(
+    const qRes = await handleSieveQuery(
       { id: cacheId, expr: "[?state=='open'] | [0:2].title" },
       cache,
       stats,
@@ -254,7 +254,7 @@ describe("processDownstreamResult & helper tools", () => {
     expect(JSON.parse(qRes.text)).toEqual(["Bug 1", "Bug 3"]);
 
     // Bad JMESPath
-    const badQ = handleSieveQuery(
+    const badQ = await handleSieveQuery(
       { id: cacheId, expr: "[?state==" },
       cache,
       stats,
@@ -323,7 +323,7 @@ describe("processDownstreamResult & helper tools", () => {
     expect(elapsed).toBeLessThan(1500);
   });
 
-  it("caps oversized helper tool outputs", () => {
+  it("caps oversized helper tool outputs", async () => {
     const cache = new SieveCache(60000, 10);
     const stats = new StatsTracker();
     const entry = cache.set({
@@ -335,13 +335,22 @@ describe("processDownstreamResult & helper tools", () => {
       summaryTokens: 200,
     });
 
-    const qRes = handleSieveQuery(
+    const qRes = await handleSieveQuery(
       { id: entry!.id, expr: "[]" },
       cache,
       stats,
       100
     );
     expect(qRes.text).toContain("Helper output truncated");
+  });
+
+  it("reports negative net token savings honestly when helper queries exceed savings", () => {
+    const stats = new StatsTracker();
+    stats.recordSieved(1000, 400);
+    stats.recordHelperCall(800);
+    const snap = stats.snapshot(1, 4000);
+    expect(snap.grossTokensSaved).toBe(600);
+    expect(snap.netTokensSaved).toBe(-200);
   });
 
   it("supports --passthrough patterns and sieve_raw escape hatch", () => {

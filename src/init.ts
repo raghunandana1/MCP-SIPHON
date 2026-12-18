@@ -216,12 +216,84 @@ export function restoreClientConfig(params: {
   configPath: string;
 }): { label: string; restored: boolean; message: string } {
   const { label, configPath } = params;
-  const backupPath = `${configPath}.backup.json`;
-  if (!existsSync(backupPath)) {
-    return { label, restored: false, message: "No backup found." };
+  if (!existsSync(configPath)) {
+    return { label, restored: false, message: "Config file not found." };
   }
-  copyFileSync(backupPath, configPath);
-  return { label, restored: true, message: `Restored from ${backupPath}` };
+
+  let current: Record<string, unknown>;
+  try {
+    current = JSON.parse(readFileSync(configPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return { label, restored: false, message: "Failed to parse current config." };
+  }
+
+  const currentServers = current.mcpServers;
+  if (typeof currentServers !== "object" || currentServers === null) {
+    return { label, restored: false, message: "No mcpServers in current config." };
+  }
+
+  const serverMap = { ...(currentServers as Record<string, unknown>) };
+  const siphonEntry = (serverMap.siphon ?? serverMap["mcp-siphon"]) as
+    | { args?: unknown[] }
+    | undefined;
+
+  if (!siphonEntry) {
+    return {
+      label,
+      restored: false,
+      message: "Config is not wrapped by mcp-siphon; leaving untouched.",
+    };
+  }
+
+  // Locate upstream config from --config arg first, falling back to backup.
+  let upstreamServers: Record<string, unknown> = {};
+  const args = Array.isArray(siphonEntry.args) ? siphonEntry.args : [];
+  const cfgIdx = args.indexOf("--config");
+  const upstreamPath =
+    cfgIdx !== -1 && typeof args[cfgIdx + 1] === "string"
+      ? (args[cfgIdx + 1] as string)
+      : undefined;
+
+  const backupPath = `${configPath}.backup.json`;
+  if (upstreamPath && existsSync(upstreamPath)) {
+    const up = JSON.parse(readFileSync(upstreamPath, "utf8")) as {
+      mcpServers?: Record<string, unknown>;
+    };
+    upstreamServers = up.mcpServers ?? {};
+  } else if (existsSync(backupPath)) {
+    const bak = JSON.parse(readFileSync(backupPath, "utf8")) as {
+      mcpServers?: Record<string, unknown>;
+    };
+    upstreamServers = bak.mcpServers ?? {};
+  } else {
+    return { label, restored: false, message: "No upstream or backup found." };
+  }
+
+  delete serverMap.siphon;
+  delete serverMap["mcp-siphon"];
+
+  // Merge restored upstream servers with any post-install servers & top-level keys.
+  const mergedConfig: Record<string, unknown> = {
+    ...current,
+    mcpServers: {
+      ...upstreamServers,
+      ...serverMap,
+    },
+  };
+
+  writeFileAtomic(
+    configPath,
+    JSON.stringify(mergedConfig, null, 2) + "\n",
+    0o600
+  );
+  return {
+    label,
+    restored: true,
+    message: `Restored stdio servers while preserving post-install changes.`,
+  };
 }
 
 export function runInitCli(params: {

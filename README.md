@@ -167,13 +167,13 @@ Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-
 
 | Scenario | Raw Tokens | Net Tokens | Net Saved | p50/p95/p99 ms | Naive Trunc | mcp-siphon |
 | --- | ---: | ---: | ---: | ---: | :---: | :---: |
-| GitHub Issues (50 items JSON) | 10,493 | 363 | 96.5% | 0.9 / 85.2 / 85.2 | FAIL | PASS |
-| Postgres Query (150 rows JSON) | 7,341 | 279 | 96.2% | 0.7 / 1.4 / 1.4 | FAIL | PASS |
-| CI Build Log (543 lines w/ repeats) | 8,064 | 537 | 93.3% | 5.8 / 8.2 / 8.2 | FAIL | PASS |
-| Student Records (150 rows text) | 7,557 | 1,425 | 81.1% | 5.5 / 7.3 / 7.3 | FAIL | PASS |
+| GitHub Issues (50 items JSON) | 10,493 | 363 | 96.5% | 26.1 / 323.9 / 323.9 | FAIL | PASS |
+| Postgres Query (150 rows JSON) | 7,341 | 279 | 96.2% | 24.8 / 33.3 / 33.3 | FAIL | PASS |
+| CI Build Log (543 lines w/ repeats) | 8,064 | 537 | 93.3% | 15.0 / 23.2 / 23.2 | FAIL | PASS |
+| Student Records (150 rows text) | 7,557 | 1,425 | 81.1% | 18.5 / 24.8 / 24.8 | FAIL | PASS |
 | **Total (15 iters/scenario)** | **33,455** | **2,604** | **92.2%** | — | **0/4** | **4/4** |
 
-`mcp-siphon` proxy child process peak RSS during the 61-call run: **96.4 MB** (`60` active cache entries, `3.21 MB` cached).
+`mcp-siphon` proxy child process peak RSS during the 61-call run: **96.9 MB** (`60` active cache entries, `3.21 MB` cached).
 
 ## Development
 

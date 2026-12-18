@@ -63,10 +63,32 @@ describe("init and restore CLI helpers", () => {
         "already_wrapped"
       );
 
-      // Restore brings back the exact original config
+      // Simulate user adding a new server & setting after --init
+      const postInstall = JSON.parse(readFileSync(cursorCfg, "utf8")) as {
+        mcpServers: Record<string, unknown>;
+        customSetting?: boolean;
+      };
+      postInstall.mcpServers.addedLater = { command: "node", args: ["later.js"] };
+      postInstall.customSetting = true;
+      writeFileSync(cursorCfg, JSON.stringify(postInstall, null, 2));
+
+      // Restore brings back original servers AND preserves post-install additions
       const restored = runRestoreCli({ homeDir: fakeHome });
       expect(restored.find((r) => r.label === "Cursor")?.restored).toBe(true);
-      expect(JSON.parse(readFileSync(cursorCfg, "utf8"))).toEqual(original);
+      const afterRestore = JSON.parse(readFileSync(cursorCfg, "utf8")) as {
+        mcpServers: Record<string, unknown>;
+        customSetting?: boolean;
+      };
+      expect(afterRestore.mcpServers.github).toEqual(original.mcpServers.github);
+      expect(afterRestore.mcpServers.remoteApi).toEqual(
+        original.mcpServers.remoteApi
+      );
+      expect(afterRestore.mcpServers.addedLater).toEqual({
+        command: "node",
+        args: ["later.js"],
+      });
+      expect(afterRestore.mcpServers.siphon).toBeUndefined();
+      expect(afterRestore.customSetting).toBe(true);
     } finally {
       rmSync(fakeHome, { recursive: true, force: true });
     }
