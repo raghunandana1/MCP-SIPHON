@@ -163,17 +163,17 @@ Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-
   - Follow-up `sieve_query` / `sieve_grep` calls are **scripted 1-shot queries** (best case—real LLMs may take extra turns or issue broader queries).
   - The 5 `sieve_*` tool schemas add a fixed per-request overhead (printed at runtime by `npm run benchmark`, ~458 tokens).
   - `Verified: PASS` checks that the expected target fields/lines are present in the retrieved helper output.
-  - **Live LLM `Pass@1` accuracy (e.g. via MCPMark) has not been run yet**; see [benchmarks/README.md](benchmarks/README.md) to run it with an API key.
+  - Our custom live LLM evaluation (`gemini-3.5-flash-lite`, 4 tasks, 1 run each) is shown in section 1 above; external **MCPMark** suite evaluation remains pending (see [benchmarks/README.md](benchmarks/README.md)).
 
 | Scenario | Raw Tokens | Net Tokens | Net Saved | p50/p95/p99 ms | Naive Trunc | mcp-siphon |
 | --- | ---: | ---: | ---: | ---: | :---: | :---: |
-| GitHub Issues (50 items JSON) | 10,493 | 363 | 96.5% | 0.8 / 84.1 / 84.1 | FAIL | PASS |
-| Postgres Query (150 rows JSON) | 7,341 | 279 | 96.2% | 0.6 / 1.2 / 1.2 | FAIL | PASS |
-| CI Build Log (543 lines w/ repeats) | 8,064 | 537 | 93.3% | 4.8 / 6.5 / 6.5 | FAIL | PASS |
-| Student Records (150 rows text) | 7,557 | 1,425 | 81.1% | 4.7 / 4.9 / 4.9 | FAIL | PASS |
+| GitHub Issues (50 items JSON) | 10,493 | 363 | 96.5% | 0.9 / 85.2 / 85.2 | FAIL | PASS |
+| Postgres Query (150 rows JSON) | 7,341 | 279 | 96.2% | 0.7 / 1.4 / 1.4 | FAIL | PASS |
+| CI Build Log (543 lines w/ repeats) | 8,064 | 537 | 93.3% | 5.8 / 8.2 / 8.2 | FAIL | PASS |
+| Student Records (150 rows text) | 7,557 | 1,425 | 81.1% | 5.5 / 7.3 / 7.3 | FAIL | PASS |
 | **Total (15 iters/scenario)** | **33,455** | **2,604** | **92.2%** | — | **0/4** | **4/4** |
 
-Client peak memory during the 61-call run: **RSS 35.4 MB, Heap 16.3 MB** (`60` active cache entries, `3.21 MB` cached).
+`mcp-siphon` proxy child process peak RSS during the 61-call run: **96.4 MB** (`60` active cache entries, `3.21 MB` cached).
 
 ## Development
 

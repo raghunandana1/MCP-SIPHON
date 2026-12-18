@@ -1,11 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runInitCli, runRestoreCli } from "../src/init.js";
 
 describe("init and restore CLI helpers", () => {
-  it("wraps an existing client config, creates backup & upstream file, is idempotent, and restores", () => {
+  it("wraps stdio servers, preserves remote url servers, is idempotent, and restores", () => {
     const fakeHome = mkdtempSync(join(tmpdir(), "mcp-siphon-init-"));
     try {
       const cursorDir = join(fakeHome, ".cursor");
@@ -14,11 +22,12 @@ describe("init and restore CLI helpers", () => {
       const original = {
         mcpServers: {
           github: { command: "npx", args: ["-y", "github-mcp"] },
+          remoteApi: { url: "https://example.com/mcp" },
         },
       };
       writeFileSync(cursorCfg, JSON.stringify(original, null, 2));
 
-      // First run wraps it
+      // First run wraps stdio server and preserves remoteApi directly
       const first = runInitCli({
         homeDir: fakeHome,
         entrypointPath: "/abs/dist/index.js",
@@ -28,15 +37,22 @@ describe("init and restore CLI helpers", () => {
       expect(cursorRes?.status).toBe("wrapped");
 
       const wrapped = JSON.parse(readFileSync(cursorCfg, "utf8")) as {
-        mcpServers: { siphon: { command: string; args: string[] } };
+        mcpServers: Record<string, { command?: string; args?: string[]; url?: string }>;
       };
       expect(wrapped.mcpServers.siphon).toBeDefined();
+      expect(wrapped.mcpServers.remoteApi).toEqual({
+        url: "https://example.com/mcp",
+      });
       expect(wrapped.mcpServers.siphon.args).toContain("/abs/dist/index.js");
       expect(wrapped.mcpServers.siphon.args).toContain("1500");
 
-      const upstreamPath = join(fakeHome, ".mcp-siphon", "cursor-upstream.json");
-      expect(existsSync(upstreamPath)).toBe(true);
-      expect(JSON.parse(readFileSync(upstreamPath, "utf8"))).toEqual(original);
+      const siphonFiles = readdirSync(join(fakeHome, ".mcp-siphon"));
+      expect(siphonFiles).toHaveLength(1);
+      const upstream = JSON.parse(
+        readFileSync(join(fakeHome, ".mcp-siphon", siphonFiles[0]), "utf8")
+      ) as { mcpServers: Record<string, unknown> };
+      expect(upstream.mcpServers.github).toBeDefined();
+      expect(upstream.mcpServers.remoteApi).toBeUndefined();
 
       // Second run is idempotent
       const second = runInitCli({
@@ -51,6 +67,42 @@ describe("init and restore CLI helpers", () => {
       const restored = runRestoreCli({ homeDir: fakeHome });
       expect(restored.find((r) => r.label === "Cursor")?.restored).toBe(true);
       expect(JSON.parse(readFileSync(cursorCfg, "utf8"))).toEqual(original);
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  it("generates unique upstream filenames for different custom configs and skips remote-only configs", () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "mcp-siphon-custom-"));
+    try {
+      const cfgA = join(fakeHome, "a.json");
+      const cfgB = join(fakeHome, "b.json");
+      const cfgRemoteOnly = join(fakeHome, "remote.json");
+
+      writeFileSync(
+        cfgA,
+        JSON.stringify({ mcpServers: { a: { command: "node", args: ["a.js"] } } })
+      );
+      writeFileSync(
+        cfgB,
+        JSON.stringify({ mcpServers: { b: { command: "node", args: ["b.js"] } } })
+      );
+      writeFileSync(
+        cfgRemoteOnly,
+        JSON.stringify({ mcpServers: { r: { url: "https://example.com/mcp" } } })
+      );
+
+      runInitCli({ homeDir: fakeHome, targetConfigPath: cfgA });
+      runInitCli({ homeDir: fakeHome, targetConfigPath: cfgB });
+      const remoteRes = runInitCli({
+        homeDir: fakeHome,
+        targetConfigPath: cfgRemoteOnly,
+      });
+
+      expect(remoteRes[0].status).toBe("skipped_no_stdio");
+      const files = readdirSync(join(fakeHome, ".mcp-siphon"));
+      expect(files).toHaveLength(2);
+      expect(existsSync(cfgRemoteOnly)).toBe(true);
     } finally {
       rmSync(fakeHome, { recursive: true, force: true });
     }

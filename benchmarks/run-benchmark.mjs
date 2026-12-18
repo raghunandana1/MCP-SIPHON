@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -123,24 +124,35 @@ async function main() {
     })
   );
 
+  const sieveTransport = new StdioClientTransport({
+    command: process.execPath,
+    args: [cliPath, "--config", configPath, "--threshold", "2000"],
+  });
   const sieveClient = new Client(
     { name: "bench-siphon", version: "0.1.0" },
     { capabilities: {} }
   );
-  await sieveClient.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [cliPath, "--config", configPath, "--threshold", "2000"],
-    })
-  );
+  await sieveClient.connect(sieveTransport);
+
+  function readProxyRssBytes() {
+    const pid = sieveTransport.pid;
+    if (!pid) return 0;
+    try {
+      const kb = Number(
+        execSync(`ps -o rss= -p ${pid}`, { encoding: "utf8" }).trim()
+      );
+      return Number.isFinite(kb) ? kb * 1024 : 0;
+    } catch {
+      return 0;
+    }
+  }
 
   try {
     const rows = [];
     let totalRawTokens = 0;
     let totalNetSieveTokens = 0;
     let naivePassCount = 0;
-    let peakRssBytes = process.memoryUsage().rss;
-    let peakHeapBytes = process.memoryUsage().heapUsed;
+    let proxyPeakRssBytes = readProxyRssBytes();
 
     for (const sc of SCENARIOS) {
       const rawRes = await rawClient.callTool({
@@ -173,9 +185,10 @@ async function main() {
           followTokens = estimateTokens(followText);
         }
 
-        const mem = process.memoryUsage();
-        if (mem.rss > peakRssBytes) peakRssBytes = mem.rss;
-        if (mem.heapUsed > peakHeapBytes) peakHeapBytes = mem.heapUsed;
+        if (i === ITERATIONS - 1) {
+          const proxyRss = readProxyRssBytes();
+          if (proxyRss > proxyPeakRssBytes) proxyPeakRssBytes = proxyRss;
+        }
       }
 
       if (!sc.verify(followText)) {
@@ -246,7 +259,7 @@ async function main() {
       `Total Raw: ${totalRawTokens} | Total Net: ${totalNetSieveTokens} (${overallSavedPct}% saved) | Naive Truncation: ${naivePassCount}/${SCENARIOS.length} | mcp-siphon: ${SCENARIOS.length}/${SCENARIOS.length}`
     );
     console.log(
-      `Client Peak Memory: RSS ${(peakRssBytes / (1024 * 1024)).toFixed(1)} MB, Heap ${(peakHeapBytes / (1024 * 1024)).toFixed(1)} MB\n`
+      `mcp-siphon Proxy Peak RSS: ${(proxyPeakRssBytes / (1024 * 1024)).toFixed(1)} MB (pid=${sieveTransport.pid ?? "unknown"})\n`
     );
     console.log(extractText(statsRes));
   } finally {

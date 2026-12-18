@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -62,8 +63,20 @@ export function getDefaultEntrypointPath(): string {
 export interface InitResultItem {
   label: string;
   configPath: string;
-  status: "wrapped" | "already_wrapped" | "skipped_missing" | "skipped_empty" | "error";
+  status:
+    | "wrapped"
+    | "already_wrapped"
+    | "skipped_missing"
+    | "skipped_empty"
+    | "skipped_no_stdio"
+    | "error";
   message: string;
+}
+
+function isStdioServerEntry(entry: unknown): boolean {
+  if (typeof entry !== "object" || entry === null) return false;
+  const rec = entry as Record<string, unknown>;
+  return typeof rec.command === "string" && typeof rec.url !== "string";
 }
 
 export function wrapClientConfig(params: {
@@ -122,23 +135,50 @@ export function wrapClientConfig(params: {
     };
   }
 
-  mkdirSync(siphonDir, { recursive: true, mode: 0o700 });
+  // Partition into stdio servers (wrapped by mcp-siphon) and non-stdio/remote servers (preserved directly).
+  const stdioServers: Record<string, unknown> = {};
+  const preservedServers: Record<string, unknown> = {};
 
-  const backupPath = `${configPath}.backup.json`;
-  if (!existsSync(backupPath)) {
-    copyFileSync(configPath, backupPath);
-    try {
-      chmodSync(backupPath, 0o600);
-    } catch {
-      // Ignore chmod failures on platforms/filesystems that don't support POSIX modes.
+  for (const [name, cfg] of Object.entries(serverMap)) {
+    if (isStdioServerEntry(cfg)) {
+      stdioServers[name] = cfg;
+    } else {
+      preservedServers[name] = cfg;
     }
   }
 
+  const stdioCount = Object.keys(stdioServers).length;
+  const preservedCount = Object.keys(preservedServers).length;
+
+  if (stdioCount === 0) {
+    return {
+      label,
+      configPath,
+      status: "skipped_no_stdio",
+      message: `Skipped (${preservedCount} remote/non-stdio server(s); mcp-siphon wraps stdio servers only).`,
+    };
+  }
+
+  mkdirSync(siphonDir, { recursive: true, mode: 0o700 });
+
+  // Refresh backup on every new wrap of an unwrapped config so restores are never stale.
+  const backupPath = `${configPath}.backup.json`;
+  copyFileSync(configPath, backupPath);
+  try {
+    chmodSync(backupPath, 0o600);
+  } catch {
+    // Ignore chmod failures on platforms/filesystems that don't support POSIX modes.
+  }
+
   const safeSlug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const upstreamPath = join(siphonDir, `${safeSlug}-upstream.json`);
+  const pathHash = createHash("sha256")
+    .update(resolve(configPath))
+    .digest("hex")
+    .slice(0, 8);
+  const upstreamPath = join(siphonDir, `${safeSlug}-${pathHash}-upstream.json`);
   writeFileAtomic(
     upstreamPath,
-    JSON.stringify({ mcpServers: serverMap }, null, 2) + "\n",
+    JSON.stringify({ mcpServers: stdioServers }, null, 2) + "\n",
     0o600
   );
 
@@ -150,6 +190,7 @@ export function wrapClientConfig(params: {
   const updated: Record<string, unknown> = {
     ...parsed,
     mcpServers: {
+      ...preservedServers,
       siphon: {
         command: process.execPath,
         args,
@@ -159,11 +200,14 @@ export function wrapClientConfig(params: {
 
   writeFileAtomic(configPath, JSON.stringify(updated, null, 2) + "\n", 0o600);
 
+  const preservedNote =
+    preservedCount > 0 ? ` (${preservedCount} remote server(s) preserved directly)` : "";
+
   return {
     label,
     configPath,
     status: "wrapped",
-    message: `Wrapped ${Object.keys(serverMap).length} server(s). Backup: ${backupPath}`,
+    message: `Wrapped ${stdioCount} stdio server(s)${preservedNote}. Backup: ${backupPath}`,
   };
 }
 

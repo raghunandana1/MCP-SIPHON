@@ -134,44 +134,75 @@ async function runAgentTask(client, functionDeclarations, prompt, verify) {
   };
 }
 
+function parseJsonAnswer(ans) {
+  const cleaned = ans
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end === -1 || end < start) return null;
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
 const TASKS = [
   {
     name: "GitHub Issue #437",
     rawTool: "list_issues",
     sieveTool: "bench__list_issues",
     prompt: (tool) =>
-      `Call the tool "${tool}" and tell me the exact title and author login of issue number 437. Be concise.`,
-    verify: (ans) =>
-      ans.includes("Race condition in worker pool shutdown") &&
-      ans.includes("alice-dev"),
+      `Call the tool "${tool}" and find issue number 437. Reply ONLY with JSON matching {"title": string, "author": string}.`,
+    verify: (ans) => {
+      const obj = parseJsonAnswer(ans);
+      return (
+        obj?.title === "Race condition in worker pool shutdown" &&
+        obj?.author === "alice-dev"
+      );
+    },
   },
   {
     name: "Postgres Top Spender",
     rawTool: "query_users",
     sieveTool: "bench__query_users",
     prompt: (tool) =>
-      `Call the tool "${tool}" and tell me the user_id and monthly_spend_usd of the highest-spending user. Be concise.`,
-    verify: (ans) =>
-      ans.includes("usr_0112") &&
-      (ans.includes("9850") || ans.includes("9,850")),
+      `Call the tool "${tool}" and find the highest-spending user. Reply ONLY with JSON matching {"user_id": string, "monthly_spend_usd": number}.`,
+    verify: (ans) => {
+      const obj = parseJsonAnswer(ans);
+      return obj?.user_id === "usr_0112" && Number(obj?.monthly_spend_usd) === 9850;
+    },
   },
   {
     name: "CI Log TypeError",
     rawTool: "get_ci_log",
     sieveTool: "bench__get_ci_log",
     prompt: (tool) =>
-      `Call the tool "${tool}", locate the TypeError, and tell me the failing function/file and the missing property name. Be concise.`,
-    verify: (ans) =>
-      (ans.includes("SieveRouter.resolve") || ans.includes("router.ts")) &&
-      ans.includes("cacheKey"),
+      `Call the tool "${tool}", locate the TypeError, and reply ONLY with JSON matching {"function": string, "property": string} (e.g. function name and missing property name).`,
+    verify: (ans) => {
+      const obj = parseJsonAnswer(ans);
+      return (
+        typeof obj?.function === "string" &&
+        (obj.function.includes("SieveRouter.resolve") ||
+          obj.function.includes("router.ts")) &&
+        obj?.property === "cacheKey"
+      );
+    },
   },
   {
     name: "Student Duplicate Name",
     rawTool: "read_students",
     sieveTool: "bench__read_students",
     prompt: (tool) =>
-      `Call the tool "${tool}" and tell me the two student IDs that share the name "alex_mercer". Be concise.`,
-    verify: (ans) => ans.includes("23") && ans.includes("118"),
+      `Call the tool "${tool}" and find the two student IDs sharing the name "alex_mercer". Reply ONLY with JSON matching {"ids": number[]}.`,
+    verify: (ans) => {
+      const obj = parseJsonAnswer(ans);
+      if (!Array.isArray(obj?.ids)) return false;
+      const sorted = [...obj.ids].map(Number).sort((a, b) => a - b);
+      return sorted.length === 2 && sorted[0] === 23 && sorted[1] === 118;
+    },
   },
 ];
 
