@@ -233,6 +233,12 @@ export function processDownstreamResult(params: {
     summaryTokens: initialSummary.summaryTokens,
   });
 
+  // If the payload exceeds maxCacheBytes, pass through rather than returning a dead cache ID.
+  if (!entry) {
+    stats.recordPassthrough(rawTokens);
+    return result;
+  }
+
   const finalSummary = buildSievedSummary({
     cacheId: entry.id,
     rawText: combinedText,

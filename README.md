@@ -151,13 +151,15 @@ Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-
   - `Verified: PASS` checks that the expected target fields/lines are present in the retrieved helper output.
   - **Live LLM `Pass@1` accuracy (e.g. via MCPMark) has not been run yet**; see [benchmarks/README.md](benchmarks/README.md) to run it with an API key.
 
-| Scenario | Raw Tokens | Summary + Query | Net Saved | Raw ms | Sieve+Query ms | Verified |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| GitHub Issues (50 items JSON) | 10,493 | 335 + 28 = 363 | 96.5% | 1.9 | 33.5 | PASS |
-| Postgres Query (150 rows JSON) | 7,341 | 238 + 41 = 279 | 96.2% | 0.5 | 1.7 | PASS |
-| CI Build Log (543 lines w/ repeats) | 8,064 | 449 + 87 = 536 | 93.4% | 0.3 | 7.6 | PASS |
-| Student Records (150 rows text) | 7,557 | 1,326 + 99 = 1,425 | 81.1% | 0.3 | 5.7 | PASS |
-| **Total** | **33,455** | **2,603** | **92.2%** | — | — | **4/4 PASS** |
+| Scenario | Raw Tokens | Net Tokens | Net Saved | p50/p95/p99 ms | Naive Trunc | mcp-siphon |
+| --- | ---: | ---: | ---: | ---: | :---: | :---: |
+| GitHub Issues (50 items JSON) | 10,493 | 363 | 96.5% | 0.8 / 84.1 / 84.1 | FAIL | PASS |
+| Postgres Query (150 rows JSON) | 7,341 | 279 | 96.2% | 0.6 / 1.2 / 1.2 | FAIL | PASS |
+| CI Build Log (543 lines w/ repeats) | 8,064 | 537 | 93.3% | 4.8 / 6.5 / 6.5 | FAIL | PASS |
+| Student Records (150 rows text) | 7,557 | 1,425 | 81.1% | 4.7 / 4.9 / 4.9 | FAIL | PASS |
+| **Total (15 iters/scenario)** | **33,455** | **2,604** | **92.2%** | — | **0/4** | **4/4** |
+
+Client peak memory during the 61-call run: **RSS 35.4 MB, Heap 16.3 MB** (`60` active cache entries, `3.21 MB` cached).
 
 ## Development
 

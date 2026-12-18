@@ -42,15 +42,16 @@ describe("SieveCache", () => {
       rawTokens: 3000,
       summaryTokens: 100,
     });
+    expect(entry).not.toBeNull();
 
     clock += 4000; // t=5000, still alive -> refreshes to t=10000
-    expect(cache.get(entry.id).status).toBe("hit");
+    expect(cache.get(entry!.id).status).toBe("hit");
 
     clock += 4000; // t=9000, still alive because of sliding TTL!
-    expect(cache.get(entry.id).status).toBe("hit");
+    expect(cache.get(entry!.id).status).toBe("hit");
 
     clock += 6000; // t=15000, idle > 5000 -> expired
-    expect(cache.get(entry.id).status).toBe("expired");
+    expect(cache.get(entry!.id).status).toBe("expired");
   });
 
   it("evicts least-recently-used entry when maxEntries or maxBytes is exceeded", () => {
@@ -69,7 +70,7 @@ describe("SieveCache", () => {
       rawTokens: 100,
       summaryTokens: 10,
     });
-    expect(cacheByCount.get(a.id).status).toBe("hit");
+    expect(cacheByCount.get(a!.id).status).toBe("hit");
     cacheByCount.set({
       toolName: "t",
       rawText: "c",
@@ -77,8 +78,8 @@ describe("SieveCache", () => {
       rawTokens: 100,
       summaryTokens: 10,
     });
-    expect(cacheByCount.get(a.id).status).toBe("hit");
-    expect(cacheByCount.get(b.id).status).toBe("missing");
+    expect(cacheByCount.get(a!.id).status).toBe("hit");
+    expect(cacheByCount.get(b!.id).status).toBe("missing");
 
     // Byte bound eviction
     const cacheByBytes = new SieveCache(60000, 100, undefined, 25);
@@ -96,8 +97,37 @@ describe("SieveCache", () => {
       rawTokens: 100,
       summaryTokens: 10,
     });
-    expect(cacheByBytes.get(first.id).status).toBe("missing");
+    expect(cacheByBytes.get(first!.id).status).toBe("missing");
     expect(cacheByBytes.totalBytes).toBeLessThanOrEqual(25);
+
+    // Rejects single entry larger than maxBytes without emitting a dead cache ID
+    expect(
+      cacheByBytes.set({
+        toolName: "t",
+        rawText: "x".repeat(50),
+        isJson: false,
+        rawTokens: 100,
+        summaryTokens: 10,
+      })
+    ).toBeNull();
+  });
+
+  it("passes through instead of returning a dead cache ID when payload exceeds maxBytes", () => {
+    const tinyCache = new SieveCache(60000, 10, undefined, 100);
+    const stats = new StatsTracker();
+    const bigText = "x".repeat(500);
+
+    const res = processDownstreamResult({
+      toolName: "test__huge",
+      result: { content: [{ type: "text", text: bigText }] },
+      cache: tinyCache,
+      stats,
+      tokenThreshold: 10,
+      ttlMinutes: 30,
+    });
+
+    expect(res.content[0]).toEqual({ type: "text", text: bigText });
+    expect(tinyCache.size).toBe(0);
   });
 });
 
@@ -280,7 +310,7 @@ describe("processDownstreamResult & helper tools", () => {
 
     const start = Date.now();
     const res = await handleSieveGrep(
-      { id: entry.id, pattern: "(a+)+$" },
+      { id: entry!.id, pattern: "(a+)+$" },
       cache,
       stats,
       2000,
@@ -306,7 +336,7 @@ describe("processDownstreamResult & helper tools", () => {
     });
 
     const qRes = handleSieveQuery(
-      { id: entry.id, expr: "[]" },
+      { id: entry!.id, expr: "[]" },
       cache,
       stats,
       100
@@ -342,7 +372,7 @@ describe("processDownstreamResult & helper tools", () => {
       rawTokens: 5000,
       summaryTokens: 100,
     });
-    const rawOk = handleSieveRaw({ id: entry.id }, cache, stats, 16000);
+    const rawOk = handleSieveRaw({ id: entry!.id }, cache, stats, 16000);
     expect(rawOk.isError).toBeUndefined();
     expect(rawOk.text).toBe("full-raw-payload");
   });

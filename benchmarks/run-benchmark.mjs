@@ -23,6 +23,17 @@ function extractText(result) {
     .join("\n");
 }
 
+function percentile(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.ceil((p / 100) * sorted.length) - 1
+  );
+  return sorted[idx];
+}
+
+const ITERATIONS = 15;
+
 const SCENARIOS = [
   {
     name: "GitHub Issues (50 items JSON)",
@@ -35,7 +46,9 @@ const SCENARIOS = [
         expr: "[?number==`437`].{number: number, title: title, author: user.login}",
       },
     }),
-    verify: (text) => text.includes("Race condition in worker pool shutdown") && text.includes("alice-dev"),
+    verify: (text) =>
+      text.includes("Race condition in worker pool shutdown") &&
+      text.includes("alice-dev"),
   },
   {
     name: "Postgres Query (150 rows JSON)",
@@ -62,7 +75,8 @@ const SCENARIOS = [
         context_lines: 2,
       },
     }),
-    verify: (text) => text.includes("SieveRouter.resolve") && text.includes("cacheKey"),
+    verify: (text) =>
+      text.includes("SieveRouter.resolve") && text.includes("cacheKey"),
   },
   {
     name: "Student Records (150 rows text)",
@@ -84,7 +98,7 @@ async function main() {
   const workloadPath = resolve("benchmarks/workload-server.mjs");
   const cliPath = resolve("dist/index.js");
 
-  const tempDir = mkdtempSync(join(tmpdir(), "mcp-siphon-bench-"));
+  const tempDir = mkdtempSync(join(tmpdir(), "mcp-sieve-bench-"));
   const configPath = join(tempDir, "mcp.json");
   writeFileSync(
     configPath,
@@ -98,7 +112,6 @@ async function main() {
     })
   );
 
-  // 1. Connect directly to raw workload server
   const rawClient = new Client(
     { name: "bench-raw", version: "0.1.0" },
     { capabilities: {} }
@@ -110,9 +123,8 @@ async function main() {
     })
   );
 
-  // 2. Connect through mcp-siphon
   const sieveClient = new Client(
-    { name: "bench-sieve", version: "0.1.0" },
+    { name: "bench-siphon", version: "0.1.0" },
     { capabilities: {} }
   );
   await sieveClient.connect(
@@ -126,35 +138,64 @@ async function main() {
     const rows = [];
     let totalRawTokens = 0;
     let totalNetSieveTokens = 0;
+    let naivePassCount = 0;
+    let peakRssBytes = process.memoryUsage().rss;
+    let peakHeapBytes = process.memoryUsage().heapUsed;
 
     for (const sc of SCENARIOS) {
-      const t0 = performance.now();
-      const rawRes = await rawClient.callTool({ name: sc.rawTool, arguments: {} });
-      const rawMs = performance.now() - t0;
+      const rawRes = await rawClient.callTool({
+        name: sc.rawTool,
+        arguments: {},
+      });
       const rawText = extractText(rawRes);
       const rawTokens = estimateTokens(rawText);
 
-      const t1 = performance.now();
-      const sievedRes = await sieveClient.callTool({
-        name: sc.sieveTool,
-        arguments: {},
-      });
-      const summaryText = extractText(sievedRes);
-      const summaryTokens = estimateTokens(summaryText);
-      const cacheId = extractCacheId(summaryText);
+      const latencies = [];
+      let summaryTokens = 0;
+      let followTokens = 0;
+      let followText = "";
 
-      const followReq = sc.followUp(cacheId);
-      const followRes = await sieveClient.callTool(followReq);
-      const sieveMs = performance.now() - t1;
-      const followText = extractText(followRes);
-      const followTokens = estimateTokens(followText);
+      for (let i = 0; i < ITERATIONS; i++) {
+        const t1 = performance.now();
+        const sievedRes = await sieveClient.callTool({
+          name: sc.sieveTool,
+          arguments: {},
+        });
+        const summaryText = extractText(sievedRes);
+        const cacheId = extractCacheId(summaryText);
+        const followRes = await sieveClient.callTool(sc.followUp(cacheId));
+        const elapsed = performance.now() - t1;
+        latencies.push(elapsed);
+
+        if (i === 0) {
+          summaryTokens = estimateTokens(summaryText);
+          followText = extractText(followRes);
+          followTokens = estimateTokens(followText);
+        }
+
+        const mem = process.memoryUsage();
+        if (mem.rss > peakRssBytes) peakRssBytes = mem.rss;
+        if (mem.heapUsed > peakHeapBytes) peakHeapBytes = mem.heapUsed;
+      }
 
       if (!sc.verify(followText)) {
-        throw new Error(`Verification failed for scenario "${sc.name}":\n${followText}`);
+        throw new Error(
+          `Verification failed for scenario "${sc.name}":\n${followText}`
+        );
       }
 
       const netTokens = summaryTokens + followTokens;
       const savedPct = (((rawTokens - netTokens) / rawTokens) * 100).toFixed(1);
+
+      // Compare against naive head-truncation at the same token budget
+      const naiveHead = rawText.slice(0, netTokens * 4);
+      const naivePass = sc.verify(naiveHead);
+      if (naivePass) naivePassCount++;
+
+      latencies.sort((a, b) => a - b);
+      const p50 = percentile(latencies, 50).toFixed(1);
+      const p95 = percentile(latencies, 95).toFixed(1);
+      const p99 = percentile(latencies, 99).toFixed(1);
 
       totalRawTokens += rawTokens;
       totalNetSieveTokens += netTokens;
@@ -162,15 +203,14 @@ async function main() {
       rows.push({
         Scenario: sc.name,
         "Raw Tokens": rawTokens,
-        "Summary + Query": `${summaryTokens} + ${followTokens} = ${netTokens}`,
+        "Net Tokens": netTokens,
         "Net Saved": `${savedPct}%`,
-        "Raw ms": rawMs.toFixed(1),
-        "Sieve+Query ms": sieveMs.toFixed(1),
-        Verified: "PASS",
+        "p50/p95/p99 ms": `${p50}/${p95}/${p99}`,
+        "Naive Trunc": naivePass ? "PASS" : "FAIL",
+        "mcp-siphon": "PASS",
       });
     }
 
-    // Also test small pass-through
     const pingRes = await sieveClient.callTool({
       name: "bench__health_ping",
       arguments: {},
@@ -195,13 +235,18 @@ async function main() {
       100
     ).toFixed(1);
 
-    console.log("\n=== mcp-siphon Deterministic Stdio Benchmark Results ===");
     console.log(
-      `Note: chars/4 estimate, scripted 1-shot retrieval; helper tool schema overhead = ~${helperSchemaTokens} tokens/request (${helperSchemas.length} sieve_* tools)`
+      `\n=== mcp-siphon Deterministic Stdio Benchmark (${ITERATIONS} iters/scenario) ===`
+    );
+    console.log(
+      `Note: chars/4 estimate, scripted 1-shot retrieval; helper schema overhead = ~${helperSchemaTokens} tokens/request (${helperSchemas.length} sieve_* tools)`
     );
     console.table(rows);
     console.log(
-      `Total Raw Tokens: ${totalRawTokens} | Total Net Tokens (Summary + Follow-up): ${totalNetSieveTokens} | Overall Net Saved: ${overallSavedPct}%\n`
+      `Total Raw: ${totalRawTokens} | Total Net: ${totalNetSieveTokens} (${overallSavedPct}% saved) | Naive Truncation: ${naivePassCount}/${SCENARIOS.length} | mcp-siphon: ${SCENARIOS.length}/${SCENARIOS.length}`
+    );
+    console.log(
+      `Client Peak Memory: RSS ${(peakRssBytes / (1024 * 1024)).toFixed(1)} MB, Heap ${(peakHeapBytes / (1024 * 1024)).toFixed(1)} MB\n`
     );
     console.log(extractText(statsRes));
   } finally {

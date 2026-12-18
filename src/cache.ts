@@ -75,7 +75,7 @@ export class SieveCache {
     isJson: boolean;
     rawTokens: number;
     summaryTokens: number;
-  }): CacheEntry {
+  }): CacheEntry | null {
     this.pruneExpired();
 
     const grepText =
@@ -86,6 +86,10 @@ export class SieveCache {
     const byteSize =
       Buffer.byteLength(params.rawText, "utf8") +
       (grepText === params.rawText ? 0 : Buffer.byteLength(grepText, "utf8"));
+
+    if (byteSize > this.maxBytes) {
+      return null;
+    }
 
     // Evict LRU entries until both entry-count and byte-size bounds are satisfied.
     while (
@@ -117,10 +121,8 @@ export class SieveCache {
       expiresAt: createdAt + this.ttlMs,
     };
 
-    if (byteSize <= this.maxBytes) {
-      this.entries.set(id, entry);
-      this.currentBytes += byteSize;
-    }
+    this.entries.set(id, entry);
+    this.currentBytes += byteSize;
     return entry;
   }
 
