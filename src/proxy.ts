@@ -1,0 +1,417 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  CallToolResult,
+  ListToolsRequestSchema,
+  Tool,
+} from "@modelcontextprotocol/sdk/types.js";
+import { SieveCache, StatsTracker } from "./cache.js";
+import {
+  DownstreamServerConfig,
+  McpConfigFile,
+  SieveOptions,
+  estimateTokens,
+} from "./config.js";
+import { buildSievedSummary } from "./summarizers/index.js";
+import { handleSieveGrep, handleSieveSlice } from "./tools/grep.js";
+import { handleSieveQuery } from "./tools/query.js";
+import { handleSieveStats } from "./tools/stats.js";
+
+const NAMESPACE_SEP = "__";
+
+interface DownstreamHandle {
+  name: string;
+  client: Client;
+  transport: StdioClientTransport;
+}
+
+interface RoutedTool {
+  namespacedName: string;
+  serverName: string;
+  originalName: string;
+  tool: Tool;
+}
+
+const HELPER_TOOLS: Tool[] = [
+  {
+    name: "sieve_query",
+    description:
+      "Query a cached JSON tool output using a JMESPath expression (e.g. '[].title', '[0:5].{id: id, state: state}').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Cache ID returned in the [mcp-sieve] summary (e.g. out_8f3a).",
+        },
+        expr: {
+          type: "string",
+          description: "JMESPath expression to evaluate against the cached JSON.",
+        },
+      },
+      required: ["id", "expr"],
+    },
+  },
+  {
+    name: "sieve_grep",
+    description:
+      "Search a cached tool output (text, logs, or JSON) with a regex or substring pattern and return matching lines with context.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Cache ID returned in the [mcp-sieve] summary.",
+        },
+        pattern: {
+          type: "string",
+          description: "Case-insensitive regex or substring to search for.",
+        },
+        context_lines: {
+          type: "number",
+          description: "Number of surrounding lines to include (default 2, max 20).",
+        },
+      },
+      required: ["id", "pattern"],
+    },
+  },
+  {
+    name: "sieve_slice",
+    description:
+      "Read a specific 1-based line range from a cached tool output.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Cache ID returned in the [mcp-sieve] summary.",
+        },
+        start: {
+          type: "number",
+          description: "1-based start line number (inclusive).",
+        },
+        end: {
+          type: "number",
+          description: "1-based end line number (inclusive).",
+        },
+      },
+      required: ["id", "start", "end"],
+    },
+  },
+  {
+    name: "sieve_stats",
+    description:
+      "Show mcp-sieve session statistics including gross and net token savings.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+];
+
+function buildChildEnv(
+  customEnv?: Record<string, string>
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === "string") merged[k] = v;
+  }
+  if (customEnv) {
+    Object.assign(merged, customEnv);
+  }
+  return merged;
+}
+
+/**
+ * Core sieving logic for a downstream CallToolResult.
+ * Passes through errors, non-text blocks, and text below tokenThreshold.
+ */
+export function processDownstreamResult(params: {
+  toolName: string;
+  result: CallToolResult;
+  cache: SieveCache;
+  stats: StatsTracker;
+  tokenThreshold: number;
+  ttlMinutes: number;
+}): CallToolResult {
+  const { toolName, result, cache, stats, tokenThreshold, ttlMinutes } = params;
+
+  if (result.isError) {
+    return result;
+  }
+
+  let modified = false;
+  const newContent = result.content.map((block) => {
+    if (block.type !== "text") {
+      return block;
+    }
+
+    const rawTokens = estimateTokens(block.text);
+    if (rawTokens <= tokenThreshold) {
+      stats.recordPassthrough(rawTokens);
+      return block;
+    }
+
+    const summary = buildSievedSummary({
+      cacheId: "__pending__",
+      rawText: block.text,
+      rawTokens,
+      ttlMinutes,
+    });
+
+    const entry = cache.set({
+      toolName,
+      rawText: block.text,
+      parsedJson: summary.parsedJson,
+      isJson: summary.isJson,
+      rawTokens,
+      summaryTokens: summary.summaryTokens,
+    });
+
+    // Re-render with the assigned cache ID so IDs stay consistent.
+    const finalSummary = buildSievedSummary({
+      cacheId: entry.id,
+      rawText: block.text,
+      rawTokens,
+      ttlMinutes,
+    });
+    entry.summaryTokens = finalSummary.summaryTokens;
+
+    stats.recordSieved(rawTokens, finalSummary.summaryTokens);
+    modified = true;
+
+    return {
+      type: "text" as const,
+      text: finalSummary.summaryText,
+    };
+  });
+
+  if (!modified) {
+    return result;
+  }
+
+  return {
+    ...result,
+    content: newContent,
+  };
+}
+
+export class SieveProxy {
+  private readonly options: SieveOptions;
+  private readonly config: McpConfigFile;
+  private readonly cache: SieveCache;
+  private readonly stats: StatsTracker;
+  private readonly server: Server;
+  private readonly downstreams = new Map<string, DownstreamHandle>();
+  private readonly toolMap = new Map<string, RoutedTool>();
+
+  constructor(config: McpConfigFile, options: SieveOptions) {
+    this.config = config;
+    this.options = options;
+    this.cache = new SieveCache(options.ttlMs, options.maxCacheEntries);
+    this.stats = new StatsTracker();
+
+    this.server = new Server(
+      {
+        name: "mcp-sieve",
+        version: "0.1.0",
+      },
+      {
+        capabilities: {
+          tools: {},
+        },
+      }
+    );
+
+    this.registerHandlers();
+  }
+
+  private registerHandlers(): void {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+      const downstreamTools = Array.from(this.toolMap.values()).map((rt) => ({
+        ...rt.tool,
+        name: rt.namespacedName,
+        description: `[${rt.serverName}] ${rt.tool.description ?? ""}`.trim(),
+      }));
+
+      return {
+        tools: [...HELPER_TOOLS, ...downstreamTools],
+      };
+    });
+
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const { name, arguments: args = {} } = request.params;
+
+      if (name === "sieve_query") {
+        const res = handleSieveQuery(
+          {
+            id: String(args.id ?? ""),
+            expr: String(args.expr ?? ""),
+          },
+          this.cache,
+          this.stats,
+          this.options.maxHelperTokens
+        );
+        return {
+          content: [{ type: "text", text: res.text }],
+          isError: res.isError,
+        };
+      }
+
+      if (name === "sieve_grep") {
+        const res = handleSieveGrep(
+          {
+            id: String(args.id ?? ""),
+            pattern: String(args.pattern ?? ""),
+            context_lines:
+              typeof args.context_lines === "number"
+                ? args.context_lines
+                : undefined,
+          },
+          this.cache,
+          this.stats,
+          this.options.maxHelperTokens
+        );
+        return {
+          content: [{ type: "text", text: res.text }],
+          isError: res.isError,
+        };
+      }
+
+      if (name === "sieve_slice") {
+        const res = handleSieveSlice(
+          {
+            id: String(args.id ?? ""),
+            start: Number(args.start ?? 1),
+            end: Number(args.end ?? 100),
+          },
+          this.cache,
+          this.stats,
+          this.options.maxHelperTokens
+        );
+        return {
+          content: [{ type: "text", text: res.text }],
+          isError: res.isError,
+        };
+      }
+
+      if (name === "sieve_stats") {
+        const res = handleSieveStats(this.cache, this.stats);
+        return {
+          content: [{ type: "text", text: res.text }],
+        };
+      }
+
+      const routed = this.toolMap.get(name);
+      if (!routed) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `[mcp-sieve] Unknown tool "${name}".`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      const handle = this.downstreams.get(routed.serverName);
+      if (!handle) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `[mcp-sieve] Downstream server "${routed.serverName}" is not connected.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      const rawResult = (await handle.client.callTool({
+        name: routed.originalName,
+        arguments: args,
+      })) as CallToolResult;
+
+      return processDownstreamResult({
+        toolName: name,
+        result: rawResult,
+        cache: this.cache,
+        stats: this.stats,
+        tokenThreshold: this.options.tokenThreshold,
+        ttlMinutes: Math.round(this.options.ttlMs / 60000),
+      });
+    });
+  }
+
+  private async connectDownstream(
+    serverName: string,
+    cfg: DownstreamServerConfig
+  ): Promise<void> {
+    const transport = new StdioClientTransport({
+      command: cfg.command,
+      args: cfg.args ?? [],
+      env: buildChildEnv(cfg.env),
+    });
+
+    const client = new Client(
+      { name: `mcp-sieve-client-${serverName}`, version: "0.1.0" },
+      { capabilities: {} }
+    );
+
+    await client.connect(transport);
+    this.downstreams.set(serverName, { name: serverName, client, transport });
+
+    const { tools } = await client.listTools();
+    for (const tool of tools) {
+      const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
+      this.toolMap.set(namespacedName, {
+        namespacedName,
+        serverName,
+        originalName: tool.name,
+        tool,
+      });
+    }
+  }
+
+  async start(): Promise<void> {
+    const entries = Object.entries(this.config.mcpServers);
+    await Promise.all(
+      entries.map(async ([name, cfg]) => {
+        try {
+          await this.connectDownstream(name, cfg);
+          process.stderr.write(
+            `[mcp-sieve] Connected downstream "${name}"\n`
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          process.stderr.write(
+            `[mcp-sieve] Warning: failed to connect "${name}": ${msg}\n`
+          );
+        }
+      })
+    );
+
+    const serverTransport = new StdioServerTransport();
+    await this.server.connect(serverTransport);
+    process.stderr.write(
+      `[mcp-sieve] Ready (${this.toolMap.size} downstream tools, threshold=${this.options.tokenThreshold} tokens)\n`
+    );
+  }
+
+  async close(): Promise<void> {
+    await this.server.close();
+    await Promise.all(
+      Array.from(this.downstreams.values()).map(async (h) => {
+        try {
+          await h.client.close();
+        } catch {
+          // Ignore shutdown errors from child processes.
+        }
+      })
+    );
+  }
+}

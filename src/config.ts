@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+export interface DownstreamServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export interface McpConfigFile {
+  mcpServers: Record<string, DownstreamServerConfig>;
+}
+
+export interface SieveOptions {
+  configPath: string;
+  tokenThreshold: number;
+  maxHelperTokens: number;
+  ttlMs: number;
+  maxCacheEntries: number;
+}
+
+export const DEFAULT_OPTIONS: Omit<SieveOptions, "configPath"> = {
+  tokenThreshold: 2000,
+  maxHelperTokens: 2000,
+  ttlMs: 30 * 60 * 1000, // 30 minutes
+  maxCacheEntries: 200,
+};
+
+/**
+ * Estimates token count using the fast chars/4 heuristic.
+ */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+/**
+ * Formats byte count into a human-readable string (e.g. "38.4 KB").
+ */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Loads and validates a standard `mcpServers` JSON config file.
+ */
+export function loadMcpConfig(configPath: string): McpConfigFile {
+  const absPath = resolve(configPath);
+  const raw = readFileSync(absPath, "utf8");
+  const parsed: unknown = JSON.parse(raw);
+
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !("mcpServers" in parsed) ||
+    typeof (parsed as { mcpServers: unknown }).mcpServers !== "object" ||
+    (parsed as { mcpServers: unknown }).mcpServers === null
+  ) {
+    throw new Error(
+      `Invalid MCP config at ${absPath}: expected an object with an "mcpServers" map.`
+    );
+  }
+
+  const servers = (parsed as { mcpServers: Record<string, unknown> }).mcpServers;
+  for (const [name, cfg] of Object.entries(servers)) {
+    if (
+      typeof cfg !== "object" ||
+      cfg === null ||
+      typeof (cfg as { command?: unknown }).command !== "string"
+    ) {
+      throw new Error(
+        `Invalid server entry "${name}" in ${absPath}: missing string "command".`
+      );
+    }
+  }
+
+  return parsed as McpConfigFile;
+}
+
+/**
+ * Parses CLI arguments into SieveOptions.
+ */
+export function parseCliArgs(argv: string[]): SieveOptions {
+  let configPath = "";
+  let tokenThreshold = DEFAULT_OPTIONS.tokenThreshold;
+  let maxHelperTokens = DEFAULT_OPTIONS.maxHelperTokens;
+  let ttlMs = DEFAULT_OPTIONS.ttlMs;
+  let maxCacheEntries = DEFAULT_OPTIONS.maxCacheEntries;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+
+    if ((arg === "--config" || arg === "-c") && next) {
+      configPath = next;
+      i++;
+    } else if ((arg === "--threshold" || arg === "-t") && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --threshold value: ${next}`);
+      }
+      tokenThreshold = Math.floor(val);
+      i++;
+    } else if (arg === "--max-helper-tokens" && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --max-helper-tokens value: ${next}`);
+      }
+      maxHelperTokens = Math.floor(val);
+      i++;
+    } else if (arg === "--ttl-minutes" && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --ttl-minutes value: ${next}`);
+      }
+      ttlMs = Math.floor(val * 60 * 1000);
+      i++;
+    } else if (arg === "--max-entries" && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --max-entries value: ${next}`);
+      }
+      maxCacheEntries = Math.floor(val);
+      i++;
+    } else if (arg === "--help" || arg === "-h") {
+      printUsageAndExit(0);
+    }
+  }
+
+  if (!configPath) {
+    throw new Error("Missing required --config <path/to/mcp.json> argument.");
+  }
+
+  return {
+    configPath,
+    tokenThreshold,
+    maxHelperTokens,
+    ttlMs,
+    maxCacheEntries,
+  };
+}
+
+export function printUsageAndExit(code: number): never {
+  const msg = [
+    "mcp-sieve — Zero-config MCP proxy that sieves oversized tool outputs",
+    "",
+    "Usage:",
+    "  mcp-sieve --config <mcp.json> [options]",
+    "",
+    "Options:",
+    "  -c, --config <path>          Path to standard mcpServers JSON config (required)",
+    "  -t, --threshold <tokens>     Token threshold before sieving (default: 2000)",
+    "  --max-helper-tokens <tokens> Max tokens returned by sieve_* tools (default: 2000)",
+    "  --ttl-minutes <minutes>      Cache entry TTL in minutes (default: 30)",
+    "  --max-entries <count>        Max in-memory LRU cache entries (default: 200)",
+    "  -h, --help                   Show this help message",
+  ].join("\n");
+  process.stderr.write(msg + "\n");
+  process.exit(code);
+}
