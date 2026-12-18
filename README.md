@@ -140,7 +140,21 @@ node dist/index.js --init
 | Remote `url` (HTTP/SSE) downstreams | Not supported | Fails loudly at startup (`stdio` downstreams only) |
 | Cache persistence | In-memory only | `cache_id`s are lost when the proxy process restarts |
 
-## Benchmark (Deterministic Stdio Workload)
+## Benchmark Results
+
+### 1. Live LLM Accuracy Benchmark (`gemini-3.5-flash-lite`)
+
+Measured via `GEMINI_API_KEY=... npm run benchmark:llm` ([benchmarks/llm-eval.mjs](benchmarks/llm-eval.mjs)) over real `stdio` MCP. Token counts below are **actual API-billed `usageMetadata.totalTokenCount`** across all turns—including the 5 `sieve_*` tool schemas and all follow-up `sieve_query` / `sieve_grep` round trips:
+
+| Task | Base Pass | Base Billed Tokens | Base Turns | Siphon Pass | Siphon Billed Tokens | Siphon Turns | Billed Saved |
+| --- | :---: | ---: | :---: | :---: | ---: | :---: | ---: |
+| GitHub Issue #437 | PASS | 9,103 | 2 | PASS | 3,343 | 3 | 63.3% |
+| Postgres Top Spender | PASS | 13,073 | 2 | PASS | 3,232 | 3 | 75.3% |
+| CI Log TypeError | PASS | 18,296 | 2 | PASS | 6,756 | 4 | 63.1% |
+| Student Duplicate Name | PASS | 8,302 | 2 | PASS | 5,724 | 3 | 31.1% |
+| **Total (Pass@1)** | **4/4** | **48,774** | — | **4/4** | **19,055** | — | **60.9%** |
+
+### 2. Deterministic Stdio Workload (Payload & Latency)
 
 Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-benchmark.mjs)) over real `stdio` MCP:
 

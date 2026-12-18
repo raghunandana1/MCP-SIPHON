@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "benchmark": "node benchmarks/run-benchmark.mjs"
+    "benchmark": "node benchmarks/run-benchmark.mjs",
+    "benchmark:llm": "node benchmarks/llm-eval.mjs"
   },
   "keywords": [
     "mcp",
