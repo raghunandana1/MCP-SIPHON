@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { withWorkerSlot } from "./common.js";
 
 export interface SafeGrepOptions {
   /** Lines of context before/after each match. */
@@ -85,42 +86,45 @@ export async function safeGrep(
 
   const lines = text.split(/\r?\n/);
 
-  return new Promise<SafeGrepResult>((resolve) => {
-    const worker = new Worker(WORKER_SRC, {
-      eval: true,
-      workerData: {
-        lines,
-        pattern,
-        context: opts.contextLines,
-        maxMatches: opts.maxMatches,
-        maxLineChars: opts.maxLineChars,
-      },
-    });
+  return withWorkerSlot(
+    () =>
+      new Promise<SafeGrepResult>((resolve) => {
+        const worker = new Worker(WORKER_SRC, {
+          eval: true,
+          workerData: {
+            lines,
+            pattern,
+            context: opts.contextLines,
+            maxMatches: opts.maxMatches,
+            maxLineChars: opts.maxLineChars,
+          },
+        });
 
-    let settled = false;
-    const finish = (result: SafeGrepResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      void worker.terminate();
-      resolve(result);
-    };
+        let settled = false;
+        const finish = (result: SafeGrepResult) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          void worker.terminate();
+          resolve(result);
+        };
 
-    const timer = setTimeout(() => {
-      finish({
-        ok: false,
-        error:
-          `Search aborted after ${opts.timeoutMs}ms (pattern may be too expensive). ` +
-          "Try a simpler pattern or use sieve_slice.",
-      });
-    }, opts.timeoutMs);
+        const timer = setTimeout(() => {
+          finish({
+            ok: false,
+            error:
+              `Search aborted after ${opts.timeoutMs}ms (pattern may be too expensive). ` +
+              "Try a simpler pattern or use sieve_slice.",
+          });
+        }, opts.timeoutMs);
 
-    worker.once("message", (msg) => finish({ ok: true, ...msg }));
-    worker.once("error", (err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      finish({ ok: false, error: `Search failed: ${message}` });
-    });
-  });
+        worker.once("message", (msg) => finish({ ok: true, ...msg }));
+        worker.once("error", (err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          finish({ ok: false, error: `Search failed: ${message}` });
+        });
+      })
+  );
 }
 
 /** Formats matches for the model, e.g. "L12: text" with "--" between blocks. */

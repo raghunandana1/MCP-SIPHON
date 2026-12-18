@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { SieveCache, StatsTracker } from "../cache.js";
-import { capHelperOutput, resolveCacheEntry } from "./common.js";
+import { capHelperOutput, resolveCacheEntry, withWorkerSlot } from "./common.js";
 
 const DEFAULT_QUERY_TIMEOUT_MS = 1000;
 
@@ -33,44 +33,47 @@ function runJmespathInWorker(
   | { status: "error"; message: string }
   | { status: "timeout" }
 > {
-  return new Promise((resolve) => {
-    const worker = new Worker(JMESPATH_WORKER_SRC, {
-      eval: true,
-      workerData: { data, expr },
-    });
+  return withWorkerSlot(
+    () =>
+      new Promise((resolve) => {
+        const worker = new Worker(JMESPATH_WORKER_SRC, {
+          eval: true,
+          workerData: { data, expr },
+        });
 
-    let settled = false;
-    const finish = (
-      res:
-        | { status: "ok"; formatted: string }
-        | { status: "error"; message: string }
-        | { status: "timeout" }
-    ) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      void worker.terminate();
-      resolve(res);
-    };
+        let settled = false;
+        const finish = (
+          res:
+            | { status: "ok"; formatted: string }
+            | { status: "error"; message: string }
+            | { status: "timeout" }
+        ) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          void worker.terminate();
+          resolve(res);
+        };
 
-    const timer = setTimeout(() => finish({ status: "timeout" }), timeoutMs);
+        const timer = setTimeout(() => finish({ status: "timeout" }), timeoutMs);
 
-    worker.once(
-      "message",
-      (msg: { ok: boolean; formatted?: string; error?: string }) => {
-        if (msg.ok) {
-          finish({ status: "ok", formatted: msg.formatted ?? "null" });
-        } else {
-          finish({ status: "error", message: msg.error ?? "Unknown error" });
-        }
-      }
-    );
+        worker.once(
+          "message",
+          (msg: { ok: boolean; formatted?: string; error?: string }) => {
+            if (msg.ok) {
+              finish({ status: "ok", formatted: msg.formatted ?? "null" });
+            } else {
+              finish({ status: "error", message: msg.error ?? "Unknown error" });
+            }
+          }
+        );
 
-    worker.once("error", (err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      finish({ status: "error", message });
-    });
-  });
+        worker.once("error", (err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          finish({ status: "error", message });
+        });
+      })
+  );
 }
 
 export async function handleSieveQuery(

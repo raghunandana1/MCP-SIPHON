@@ -429,33 +429,37 @@ export class SieveProxy {
     serverName: string,
     client: Client
   ): Promise<void> {
+    // Fetch all pages first so a mid-pagination failure preserves existing mappings.
+    const collected: Tool[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools(cursor ? { cursor } : undefined);
+      collected.push(...page.tools);
+      cursor = page.nextCursor;
+    } while (cursor);
+
     for (const [key, val] of this.toolMap) {
       if (val.serverName === serverName) {
         this.toolMap.delete(key);
       }
     }
 
-    let cursor: string | undefined;
-    do {
-      const page = await client.listTools(cursor ? { cursor } : undefined);
-      for (const tool of page.tools) {
-        const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
-        const existing = this.toolMap.get(namespacedName);
-        if (existing && existing.serverName !== serverName) {
-          process.stderr.write(
-            `[mcp-siphon] Warning: tool name collision on "${namespacedName}" (keeping "${existing.serverName}", skipping "${serverName}")\n`
-          );
-          continue;
-        }
-        this.toolMap.set(namespacedName, {
-          namespacedName,
-          serverName,
-          originalName: tool.name,
-          tool,
-        });
+    for (const tool of collected) {
+      const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
+      const existing = this.toolMap.get(namespacedName);
+      if (existing && existing.serverName !== serverName) {
+        process.stderr.write(
+          `[mcp-siphon] Warning: tool name collision on "${namespacedName}" (keeping "${existing.serverName}", skipping "${serverName}")\n`
+        );
+        continue;
       }
-      cursor = page.nextCursor;
-    } while (cursor);
+      this.toolMap.set(namespacedName, {
+        namespacedName,
+        serverName,
+        originalName: tool.name,
+        tool,
+      });
+    }
   }
 
   private async connectDownstream(

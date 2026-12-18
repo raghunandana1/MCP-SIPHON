@@ -58,7 +58,7 @@ export class SieveCache {
   reserveId(): string {
     let id: string;
     do {
-      id = `out_${randomBytes(2).toString("hex")}`;
+      id = `out_${randomBytes(16).toString("hex")}`;
     } while (this.entries.has(id) || this.expiredIds.has(id));
     return id;
   }

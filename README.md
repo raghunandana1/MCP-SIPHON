@@ -144,9 +144,9 @@ node dist/index.js --init
 
 ### 1. Live LLM Accuracy Benchmark (`gemini-3.5-flash-lite`)
 
-Measured via `GEMINI_API_KEY=... npm run benchmark:llm` ([benchmarks/llm-eval.mjs](benchmarks/llm-eval.mjs)) over real `stdio` MCP. Token counts below are **actual API-billed `usageMetadata.totalTokenCount`** across all turns—including the 5 `sieve_*` tool schemas and all follow-up `sieve_query` / `sieve_grep` round trips:
+Measured via `GEMINI_API_KEY=... npm run benchmark:llm` ([benchmarks/llm-eval.mjs](benchmarks/llm-eval.mjs)) over real `stdio` MCP. Token counts below are **actual API-reported `usageMetadata.totalTokenCount`** across all turns—including the 5 `sieve_*` tool schemas and all follow-up `sieve_query` / `sieve_grep` round trips:
 
-| Task | Base Pass | Base Billed Tokens | Base Turns | Siphon Pass | Siphon Billed Tokens | Siphon Turns | Billed Saved |
+| Task | Base Pass | Base Reported Tokens | Base Turns | Siphon Pass | Siphon Reported Tokens | Siphon Turns | Reported Saved |
 | --- | :---: | ---: | :---: | :---: | ---: | :---: | ---: |
 | GitHub Issue #437 | PASS | 9,103 | 2 | PASS | 3,343 | 3 | 63.3% |
 | Postgres Top Spender | PASS | 13,073 | 2 | PASS | 3,232 | 3 | 75.3% |

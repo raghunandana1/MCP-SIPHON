@@ -45,3 +45,27 @@ export function capHelperOutput(
     truncated: true,
   };
 }
+
+const MAX_CONCURRENT_WORKERS = 4;
+let activeWorkers = 0;
+const workerWaitQueue: Array<() => void> = [];
+
+/**
+ * Bounds concurrent worker_threads spawns across sieve_grep and sieve_query
+ * to prevent unbounded memory consumption under bursty parallel tool calls.
+ */
+export async function withWorkerSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeWorkers >= MAX_CONCURRENT_WORKERS) {
+    await new Promise<void>((resolve) => {
+      workerWaitQueue.push(resolve);
+    });
+  }
+  activeWorkers++;
+  try {
+    return await fn();
+  } finally {
+    activeWorkers--;
+    const next = workerWaitQueue.shift();
+    if (next) next();
+  }
+}

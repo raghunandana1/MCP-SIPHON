@@ -290,7 +290,7 @@ async function main() {
         "Siphon Pass": siphonRes.passed ? "PASS" : "FAIL",
         "Siphon Tokens": siphonRes.totalTokens,
         "Siphon Turns": siphonRes.turns,
-        "Billed Saved": `${savedPct}%`,
+        "Reported Saved": `${savedPct}%`,
       });
     }
 
@@ -300,7 +300,7 @@ async function main() {
     console.log(`\n=== Live LLM Accuracy Benchmark (${MODEL}) ===`);
     console.table(rows);
     console.log(
-      `Baseline Pass@1: ${basePass}/${TASKS.length} (${baseTotal} billed tokens) | mcp-siphon Pass@1: ${siphonPass}/${TASKS.length} (${siphonTotal} billed tokens) | Overall Billed Tokens Saved: ${overallSaved}%\n`
+      `Baseline Pass@1: ${basePass}/${TASKS.length} (${baseTotal} API-reported tokens) | mcp-siphon Pass@1: ${siphonPass}/${TASKS.length} (${siphonTotal} API-reported tokens) | Overall API-Reported Tokens Saved: ${overallSaved}%\n`
     );
   } finally {
     await rawClient.close();
