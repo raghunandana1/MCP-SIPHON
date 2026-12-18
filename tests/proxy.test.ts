@@ -11,7 +11,7 @@ import { handleSieveStats } from "../src/tools/stats.js";
 
 describe("loadMcpConfig", () => {
   it("fails loudly when a server entry uses url (remote HTTP/SSE)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "mcp-sieve-cfg-"));
+    const dir = mkdtempSync(join(tmpdir(), "mcp-siphon-cfg-"));
     try {
       const cfgPath = join(dir, "mcp.json");
       writeFileSync(
@@ -179,7 +179,7 @@ describe("processDownstreamResult & helper tools", () => {
     expect(multiBlock.content).toHaveLength(1);
     const text =
       multiBlock.content[0].type === "text" ? multiBlock.content[0].text : "";
-    expect(text).toContain("[mcp-sieve] Output sieved");
+    expect(text).toContain("[mcp-siphon] Output sieved");
   });
 
   it("sieves minified JSON and supports sieve_query, sieve_grep, sieve_slice, sieve_stats", async () => {
@@ -207,7 +207,7 @@ describe("processDownstreamResult & helper tools", () => {
 
     const summaryText =
       sieved.content[0].type === "text" ? sieved.content[0].text : "";
-    expect(summaryText).toContain("[mcp-sieve] Output sieved");
+    expect(summaryText).toContain("[mcp-siphon] Output sieved");
     const match = summaryText.match(/Cached as (out_[0-9a-f]+)/);
     expect(match).not.toBeNull();
     const cacheId = match![1];

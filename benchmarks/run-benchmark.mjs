@@ -84,7 +84,7 @@ async function main() {
   const workloadPath = resolve("benchmarks/workload-server.mjs");
   const cliPath = resolve("dist/index.js");
 
-  const tempDir = mkdtempSync(join(tmpdir(), "mcp-sieve-bench-"));
+  const tempDir = mkdtempSync(join(tmpdir(), "mcp-siphon-bench-"));
   const configPath = join(tempDir, "mcp.json");
   writeFileSync(
     configPath,
@@ -110,7 +110,7 @@ async function main() {
     })
   );
 
-  // 2. Connect through mcp-sieve
+  // 2. Connect through mcp-siphon
   const sieveClient = new Client(
     { name: "bench-sieve", version: "0.1.0" },
     { capabilities: {} }
@@ -189,7 +189,7 @@ async function main() {
       100
     ).toFixed(1);
 
-    console.log("\n=== mcp-sieve Deterministic Stdio Benchmark Results ===");
+    console.log("\n=== mcp-siphon Deterministic Stdio Benchmark Results ===");
     console.table(rows);
     console.log(
       `Total Raw Tokens: ${totalRawTokens} | Total Net Tokens (Summary + Follow-up): ${totalNetSieveTokens} | Overall Net Saved: ${overallSavedPct}%\n`

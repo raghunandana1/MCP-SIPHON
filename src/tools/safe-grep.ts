@@ -125,8 +125,8 @@ export async function safeGrep(
 
 /** Formats matches for the model, e.g. "L12: text" with "--" between blocks. */
 export function formatGrepResult(result: SafeGrepResult): string {
-  if (!result.ok) return `[mcp-sieve] ${result.error}`;
-  if (result.matches.length === 0) return "[mcp-sieve] No matches.";
+  if (!result.ok) return `[mcp-siphon] ${result.error}`;
+  if (result.matches.length === 0) return "[mcp-siphon] No matches.";
 
   const body = result.matches
     .map((m) =>

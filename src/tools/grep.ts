@@ -68,7 +68,7 @@ export function handleSieveSlice(
 
   if (endLine < startLine) {
     return {
-      text: `[mcp-sieve] Invalid line range ${args.start}..${args.end} (total ${lines.length} lines).`,
+      text: `[mcp-siphon] Invalid line range ${args.start}..${args.end} (total ${lines.length} lines).`,
       isError: true,
     };
   }
@@ -77,7 +77,7 @@ export function handleSieveSlice(
     .slice(startLine - 1, endLine)
     .map((line, idx) => `${startLine + idx}: ${line}`);
 
-  const header = `[mcp-sieve] Lines ${startLine}–${endLine} of ${lines.length} (${args.id}):`;
+  const header = `[mcp-siphon] Lines ${startLine}–${endLine} of ${lines.length} (${args.id}):`;
   const capped = capHelperOutput(
     [header, ...slice].join("\n"),
     maxHelperTokens,

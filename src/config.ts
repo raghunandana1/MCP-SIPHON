@@ -74,7 +74,7 @@ export function loadMcpConfig(configPath: string): McpConfigFile {
     const record = cfg as Record<string, unknown>;
     if (typeof record.url === "string") {
       throw new Error(
-        `Remote MCP server "${name}" uses "url" (${record.url}), which is not supported yet (mcp-sieve currently supports stdio downstreams only).`
+        `Remote MCP server "${name}" uses "url" (${record.url}), which is not supported yet (mcp-siphon currently supports stdio downstreams only).`
       );
     }
     if (typeof record.command !== "string") {
@@ -161,10 +161,10 @@ export function parseCliArgs(argv: string[]): SieveOptions {
 
 export function printUsageAndExit(code: number): never {
   const msg = [
-    "mcp-sieve — Zero-config MCP proxy that sieves oversized tool outputs",
+    "mcp-siphon — Zero-config MCP proxy that sieves oversized tool outputs",
     "",
     "Usage:",
-    "  mcp-sieve --config <mcp.json> [options]",
+    "  mcp-siphon --config <mcp.json> [options]",
     "",
     "Options:",
     "  -c, --config <path>          Path to standard mcpServers JSON config (required)",

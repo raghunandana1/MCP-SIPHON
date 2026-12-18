@@ -1,4 +1,4 @@
-# mcp-sieve
+# mcp-siphon
 
 A zero-config MCP proxy that keeps oversized tool outputs out of your model's context. It caches the full result locally, returns a compact structural summary, and lets the model pull only what it needs.
 
@@ -6,7 +6,7 @@ A zero-config MCP proxy that keeps oversized tool outputs out of your model's co
 
 A single MCP tool call (like `github__list_issues` or `postgres__query`) can return tens of thousands of tokens of noisy JSON or logs.
 
-Existing tools in this space—such as `mcp-router`, `mcp-compress-router`, `mcp-lazy-proxy`, `terse`, and `Easy MCP Proxy`—focus mainly on schema lazy-loading, proxying, or general compression. `mcp-sieve` focuses specifically on **deterministic, predictable output sieving**:
+Existing tools in this space—such as `mcp-router`, `mcp-compress-router`, `mcp-lazy-proxy`, `terse`, and `Easy MCP Proxy`—focus mainly on schema lazy-loading, proxying, or general compression. `mcp-siphon` focuses specifically on **deterministic, predictable output sieving**:
 - No LLM in the loop
 - Type-aware structural summaries (JSON & text/logs)
 - Safe, read-only JMESPath queries + ReDoS-protected `grep` / `slice`
@@ -18,7 +18,7 @@ Existing tools in this space—such as `mcp-router`, `mcp-compress-router`, `mcp
 [AI Client] ──▶ call github__get_issue
                     ▼
 ┌────────────────────────────────────────────┐
-│ mcp-sieve                                  │
+│ mcp-siphon                                  │
 │ 1. Forward call to the real MCP server     │
 │ 2. Estimate total text size (default:      │
 │    2,000 tokens)                           │
@@ -57,7 +57,7 @@ npm install
 npm run build
 ```
 
-2. Point your MCP client (Cursor, Claude Desktop, Antigravity, etc.) at `mcp-sieve` with your existing `mcpServers` JSON file:
+2. Point your MCP client (Cursor, Claude Desktop, Antigravity, etc.) at `mcp-siphon` with your existing `mcpServers` JSON file:
 
 ```json
 {
@@ -65,7 +65,7 @@ npm run build
     "sieve": {
       "command": "node",
       "args": [
-        "/path/to/mcp-sieve/dist/index.js",
+        "/path/to/mcp-siphon/dist/index.js",
         "--config",
         "/path/to/your/mcp.json"
       ]

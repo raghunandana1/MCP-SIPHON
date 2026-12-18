@@ -1,10 +1,10 @@
-# mcp-sieve — Project Overview & Build Notes
+# mcp-siphon — Project Overview & Build Notes
 
-## What `mcp-sieve` Is
-`mcp-sieve` is a zero-config Model Context Protocol (MCP) proxy that keeps oversized tool outputs out of an AI model's context window.
+## What `mcp-siphon` Is
+`mcp-siphon` is a zero-config Model Context Protocol (MCP) proxy that keeps oversized tool outputs out of an AI model's context window.
 
 ### Why It Exists
-A single MCP tool call (such as `github__list_issues`, `postgres__query`, or `playwright_snapshot`) can return tens of thousands of tokens of noisy JSON or logs. `mcp-sieve` sits between the AI client and downstream MCP servers and handles large outputs **deterministically and predictably**:
+A single MCP tool call (such as `github__list_issues`, `postgres__query`, or `playwright_snapshot`) can return tens of thousands of tokens of noisy JSON or logs. `mcp-siphon` sits between the AI client and downstream MCP servers and handles large outputs **deterministically and predictably**:
 - No LLM in the loop
 - Type-aware structural summaries (JSON & text/logs)
 - Safe, read-only query language (JMESPath) + grep/slice
@@ -18,7 +18,7 @@ A single MCP tool call (such as `github__list_issues`, `postgres__query`, or `pl
 [AI Client] ──▶ call github__get_issue
                     ▼
 ┌────────────────────────────────────────────┐
-│ mcp-sieve                                  │
+│ mcp-siphon                                  │
 │ 1. Forward call to the real MCP server     │
 │ 2. Estimate size (default: 2,000 tokens)   │
 │ 3. Below threshold ─▶ return unchanged     │
@@ -61,7 +61,7 @@ The proxy leaves responses untouched when:
 ### 3. Proxy & Namespaced Routing (`src/proxy.ts`)
 - `SieveProxy` connects to each configured downstream `stdio` MCP server, collects its tools, and namespaces them as `<serverName>__<toolName>` to avoid tool name collisions.
 - Exposes 4 built-in helper tools: `sieve_query`, `sieve_grep`, `sieve_slice`, and `sieve_stats`.
-- `processDownstreamResult` inspects each `CallToolResult`, caches oversized text blocks, and returns the compact `[mcp-sieve]` summary with the assigned cache ID.
+- `processDownstreamResult` inspects each `CallToolResult`, caches oversized text blocks, and returns the compact `[mcp-siphon]` summary with the assigned cache ID.
 
 ### 4. In-Memory LRU Cache & Stats (`src/cache.ts`)
 - `SieveCache`: In-memory LRU map with TTL and short `out_<hex>` IDs. Tracks expired IDs separately so lookups on expired entries return a clear expiration error rather than a generic "not found".
@@ -70,7 +70,7 @@ The proxy leaves responses untouched when:
 ### 5. Deterministic Summarizers (`src/summarizers/`)
 - `src/summarizers/json.ts`: Detects arrays vs. objects, computes item/key counts, field types, average string lengths for long fields, and a truncated sample preview.
 - `src/summarizers/text.ts`: Counts lines, collapses consecutive identical lines (`[×N repeats]`), and shows head/tail previews.
-- `src/summarizers/index.ts`: Detects JSON vs. plain text and formats the `[mcp-sieve]` summary header, byte/token estimate, TTL, and usage hint.
+- `src/summarizers/index.ts`: Detects JSON vs. plain text and formats the `[mcp-siphon]` summary header, byte/token estimate, TTL, and usage hint.
 
 ### 6. Helper Tools (`src/tools/`)
 - `src/tools/query.ts` (`sieve_query`): Evaluates JMESPath expressions against cached JSON.

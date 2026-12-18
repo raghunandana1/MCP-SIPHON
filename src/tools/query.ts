@@ -21,7 +21,7 @@ export function handleSieveQuery(
   const { entry } = resolved;
   if (!entry.isJson) {
     return {
-      text: `[mcp-sieve] Cache ID "${args.id}" is plain text, not JSON. Use sieve_grep or sieve_slice instead.`,
+      text: `[mcp-siphon] Cache ID "${args.id}" is plain text, not JSON. Use sieve_grep or sieve_slice instead.`,
       isError: true,
     };
   }
@@ -32,7 +32,7 @@ export function handleSieveQuery(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
-      text: `[mcp-sieve] Invalid JMESPath expression "${args.expr}": ${message}`,
+      text: `[mcp-siphon] Invalid JMESPath expression "${args.expr}": ${message}`,
       isError: true,
     };
   }

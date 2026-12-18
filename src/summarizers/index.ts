@@ -39,7 +39,7 @@ export function buildSievedSummary(params: {
   const jsonCheck = tryParseJson(rawText);
 
   const lines: string[] = [
-    `[mcp-sieve] Output sieved (~${formatBytes(byteSize)} / ~${rawTokens.toLocaleString("en-US")} tokens est.). Cached as ${cacheId} (TTL ${ttlMinutes} min).`,
+    `[mcp-siphon] Output sieved (~${formatBytes(byteSize)} / ~${rawTokens.toLocaleString("en-US")} tokens est.). Cached as ${cacheId} (TTL ${ttlMinutes} min).`,
   ];
 
   if (jsonCheck.isJson) {

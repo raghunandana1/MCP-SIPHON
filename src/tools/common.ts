@@ -16,12 +16,12 @@ export function resolveCacheEntry(
   if (lookup.status === "expired") {
     return {
       ok: false,
-      errorText: `[mcp-sieve] Cache ID "${lookup.id}" has expired. Re-run the original tool call to fetch fresh output.`,
+      errorText: `[mcp-siphon] Cache ID "${lookup.id}" has expired. Re-run the original tool call to fetch fresh output.`,
     };
   }
   return {
     ok: false,
-    errorText: `[mcp-sieve] Cache ID "${lookup.id}" not found. It may have been evicted from the LRU cache or never existed.`,
+    errorText: `[mcp-siphon] Cache ID "${lookup.id}" not found. It may have been evicted from the LRU cache or never existed.`,
   };
 }
 
@@ -38,7 +38,7 @@ export function capHelperOutput(
   const maxChars = maxTokens * 4;
   const sliced = text.slice(0, maxChars);
   const cappedText =
-    `${sliced}\n\n[mcp-sieve] Helper output truncated (~${tokens.toLocaleString("en-US")} tokens exceeds cap of ${maxTokens.toLocaleString("en-US")}). ${narrowHint}`;
+    `${sliced}\n\n[mcp-siphon] Helper output truncated (~${tokens.toLocaleString("en-US")} tokens exceeds cap of ${maxTokens.toLocaleString("en-US")}). ${narrowHint}`;
   return {
     text: cappedText,
     tokens: estimateTokens(cappedText),

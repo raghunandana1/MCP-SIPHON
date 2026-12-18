@@ -8,7 +8,7 @@ async function main(): Promise<void> {
     options = parseCliArgs(process.argv.slice(2));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[mcp-sieve] Error: ${msg}\n\n`);
+    process.stderr.write(`[mcp-siphon] Error: ${msg}\n\n`);
     printUsageAndExit(1);
   }
 
@@ -28,6 +28,6 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   const msg = err instanceof Error ? err.stack ?? err.message : String(err);
-  process.stderr.write(`[mcp-sieve] Fatal error: ${msg}\n`);
+  process.stderr.write(`[mcp-siphon] Fatal error: ${msg}\n`);
   process.exit(1);
 });

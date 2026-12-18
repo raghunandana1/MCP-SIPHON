@@ -47,7 +47,7 @@ const HELPER_TOOLS: Tool[] = [
         id: {
           type: "string",
           description:
-            "Cache ID returned in the [mcp-sieve] summary (e.g. out_8f3a).",
+            "Cache ID returned in the [mcp-siphon] summary (e.g. out_8f3a).",
         },
         expr: {
           type: "string",
@@ -66,7 +66,7 @@ const HELPER_TOOLS: Tool[] = [
       properties: {
         id: {
           type: "string",
-          description: "Cache ID returned in the [mcp-sieve] summary.",
+          description: "Cache ID returned in the [mcp-siphon] summary.",
         },
         pattern: {
           type: "string",
@@ -89,7 +89,7 @@ const HELPER_TOOLS: Tool[] = [
       properties: {
         id: {
           type: "string",
-          description: "Cache ID returned in the [mcp-sieve] summary.",
+          description: "Cache ID returned in the [mcp-siphon] summary.",
         },
         start: {
           type: "number",
@@ -106,7 +106,7 @@ const HELPER_TOOLS: Tool[] = [
   {
     name: "sieve_stats",
     description:
-      "Show mcp-sieve session statistics including gross and net token savings.",
+      "Show mcp-siphon session statistics including gross and net token savings.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -242,7 +242,7 @@ export class SieveProxy {
 
     this.server = new Server(
       {
-        name: "mcp-sieve",
+        name: "mcp-siphon",
         version: "0.1.0",
       },
       {
@@ -337,7 +337,7 @@ export class SieveProxy {
           content: [
             {
               type: "text",
-              text: `[mcp-sieve] Unknown tool "${name}".`,
+              text: `[mcp-siphon] Unknown tool "${name}".`,
             },
           ],
           isError: true,
@@ -350,7 +350,7 @@ export class SieveProxy {
           content: [
             {
               type: "text",
-              text: `[mcp-sieve] Downstream server "${routed.serverName}" is not connected.`,
+              text: `[mcp-siphon] Downstream server "${routed.serverName}" is not connected.`,
             },
           ],
           isError: true,
@@ -406,7 +406,7 @@ export class SieveProxy {
     });
 
     const client = new Client(
-      { name: `mcp-sieve-client-${serverName}`, version: "0.1.0" },
+      { name: `mcp-siphon-client-${serverName}`, version: "0.1.0" },
       { capabilities: {} }
     );
 
@@ -419,7 +419,7 @@ export class SieveProxy {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           process.stderr.write(
-            `[mcp-sieve] Failed to refresh tools for "${serverName}": ${msg}\n`
+            `[mcp-siphon] Failed to refresh tools for "${serverName}": ${msg}\n`
           );
         }
       }
@@ -437,12 +437,12 @@ export class SieveProxy {
         try {
           await this.connectDownstream(name, cfg);
           process.stderr.write(
-            `[mcp-sieve] Connected downstream "${name}"\n`
+            `[mcp-siphon] Connected downstream "${name}"\n`
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           process.stderr.write(
-            `[mcp-sieve] Warning: failed to connect "${name}": ${msg}\n`
+            `[mcp-siphon] Warning: failed to connect "${name}": ${msg}\n`
           );
         }
       })
@@ -451,7 +451,7 @@ export class SieveProxy {
     const serverTransport = new StdioServerTransport();
     await this.server.connect(serverTransport);
     process.stderr.write(
-      `[mcp-sieve] Ready (${this.toolMap.size} downstream tools, threshold=${this.options.tokenThreshold} tokens)\n`
+      `[mcp-siphon] Ready (${this.toolMap.size} downstream tools, threshold=${this.options.tokenThreshold} tokens)\n`
     );
   }
 

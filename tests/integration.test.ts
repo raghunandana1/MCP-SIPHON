@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 describe("real stdio MCP integration", () => {
   it("proxies a real stdio MCP server, sieves large JSON, and serves sieve_query/grep/stats", async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), "mcp-sieve-e2e-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "mcp-siphon-e2e-"));
     const configPath = join(tempDir, "mcp.json");
     const fixturePath = resolve("tests/fixtures/echo-mcp-server.mjs");
     const cliPath = resolve("dist/index.js");
@@ -61,7 +61,7 @@ describe("real stdio MCP integration", () => {
       const firstBlock = bigRes.content[0];
       expect(firstBlock.type).toBe("text");
       const summary = firstBlock.type === "text" ? firstBlock.text : "";
-      expect(summary).toContain("[mcp-sieve] Output sieved");
+      expect(summary).toContain("[mcp-siphon] Output sieved");
       const match = summary.match(/Cached as (out_[0-9a-f]+)/);
       expect(match).not.toBeNull();
       const cacheId = match![1];

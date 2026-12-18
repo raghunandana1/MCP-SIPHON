@@ -1,11 +1,11 @@
 {
-  "name": "mcp-sieve",
+  "name": "mcp-siphon",
   "version": "0.1.0",
   "description": "A zero-config MCP proxy that keeps oversized tool outputs out of your model's context.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "mcp-sieve": "dist/index.js"
+    "mcp-siphon": "dist/index.js"
   },
   "scripts": {
     "build": "tsc",
@@ -35,5 +35,10 @@
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raghunandana1/MCP-SIPHON.git"
+  },
+  "homepage": "https://github.com/raghunandana1/MCP-SIPHON#readme"
 }

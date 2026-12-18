@@ -16,7 +16,7 @@ export function handleSieveStats(
       : "0.0";
 
   const lines = [
-    "[mcp-sieve] Session Statistics:",
+    "[mcp-siphon] Session Statistics:",
     `- Tool calls: ${snap.totalToolCalls} (${snap.sievedCalls} sieved, ${snap.passthroughCalls} passed through)`,
     `- Helper queries (sieve_query / grep / slice): ${snap.helperCalls}`,
     `- Raw output tokens: ~${snap.rawTokensTotal.toLocaleString("en-US")}`,
