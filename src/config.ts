@@ -17,18 +17,42 @@ export interface SieveOptions {
   configPath: string;
   tokenThreshold: number;
   maxHelperTokens: number;
+  maxRawTokens: number;
   ttlMs: number;
   maxCacheEntries: number;
   maxCacheBytes: number;
+  passthroughPatterns: string[];
 }
 
 export const DEFAULT_OPTIONS: Omit<SieveOptions, "configPath"> = {
   tokenThreshold: 2000,
   maxHelperTokens: 2000,
+  maxRawTokens: 16000,
   ttlMs: 30 * 60 * 1000, // 30 minutes (sliding)
   maxCacheEntries: 200,
   maxCacheBytes: 100 * 1024 * 1024, // 100 MB
+  passthroughPatterns: [],
 };
+
+/**
+ * Checks whether a namespaced tool name matches any passthrough pattern
+ * (supports exact match or trailing `*` wildcard, e.g. `fs__read_*`).
+ */
+export function matchesPassthrough(
+  toolName: string,
+  patterns: string[]
+): boolean {
+  for (const raw of patterns) {
+    const p = raw.trim();
+    if (!p) continue;
+    if (p.endsWith("*")) {
+      if (toolName.startsWith(p.slice(0, -1))) return true;
+    } else if (toolName === p) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Estimates token count using the fast chars/4 heuristic.
@@ -94,9 +118,11 @@ export function parseCliArgs(argv: string[]): SieveOptions {
   let configPath = "";
   let tokenThreshold = DEFAULT_OPTIONS.tokenThreshold;
   let maxHelperTokens = DEFAULT_OPTIONS.maxHelperTokens;
+  let maxRawTokens = DEFAULT_OPTIONS.maxRawTokens;
   let ttlMs = DEFAULT_OPTIONS.ttlMs;
   let maxCacheEntries = DEFAULT_OPTIONS.maxCacheEntries;
   let maxCacheBytes = DEFAULT_OPTIONS.maxCacheBytes;
+  let passthroughPatterns: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -118,6 +144,19 @@ export function parseCliArgs(argv: string[]): SieveOptions {
         throw new Error(`Invalid --max-helper-tokens value: ${next}`);
       }
       maxHelperTokens = Math.floor(val);
+      i++;
+    } else if (arg === "--max-raw-tokens" && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --max-raw-tokens value: ${next}`);
+      }
+      maxRawTokens = Math.floor(val);
+      i++;
+    } else if (arg === "--passthrough" && next) {
+      passthroughPatterns = next
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       i++;
     } else if (arg === "--ttl-minutes" && next) {
       const val = Number(next);
@@ -153,15 +192,17 @@ export function parseCliArgs(argv: string[]): SieveOptions {
     configPath,
     tokenThreshold,
     maxHelperTokens,
+    maxRawTokens,
     ttlMs,
     maxCacheEntries,
     maxCacheBytes,
+    passthroughPatterns,
   };
 }
 
 export function printUsageAndExit(code: number): never {
   const msg = [
-    "mcp-siphon — Zero-config MCP proxy that sieves oversized tool outputs",
+    "mcp-siphon — Deterministic MCP proxy that sieves oversized tool outputs",
     "",
     "Usage:",
     "  mcp-siphon --init [config.json]       Auto-wrap Cursor / Claude / Antigravity configs",
@@ -171,7 +212,9 @@ export function printUsageAndExit(code: number): never {
     "Options:",
     "  -c, --config <path>          Path to standard mcpServers JSON config (required)",
     "  -t, --threshold <tokens>     Token threshold before sieving (default: 2000)",
-    "  --max-helper-tokens <tokens> Max tokens returned by sieve_* tools (default: 2000)",
+    "  --passthrough <patterns>     Comma-separated tools to never sieve (e.g. fs__read_*)",
+    "  --max-helper-tokens <tokens> Max tokens returned by sieve_query/grep/slice (default: 2000)",
+    "  --max-raw-tokens <tokens>    Max tokens returned by sieve_raw (default: 16000)",
     "  --ttl-minutes <minutes>      Sliding cache entry TTL in minutes (default: 30)",
     "  --max-entries <count>        Max in-memory LRU cache entries (default: 200)",
     "  --max-mb <megabytes>         Max total cached bytes in memory (default: 100)",

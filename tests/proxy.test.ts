@@ -7,6 +7,7 @@ import { loadMcpConfig } from "../src/config.js";
 import { processDownstreamResult } from "../src/proxy.js";
 import { handleSieveGrep, handleSieveSlice } from "../src/tools/grep.js";
 import { handleSieveQuery } from "../src/tools/query.js";
+import { handleSieveRaw } from "../src/tools/raw.js";
 import { handleSieveStats } from "../src/tools/stats.js";
 
 describe("loadMcpConfig", () => {
@@ -311,5 +312,38 @@ describe("processDownstreamResult & helper tools", () => {
       100
     );
     expect(qRes.text).toContain("Helper output truncated");
+  });
+
+  it("supports --passthrough patterns and sieve_raw escape hatch", () => {
+    const cache = new SieveCache(60000, 10);
+    const stats = new StatsTracker();
+
+    // Passthrough wildcard skips sieving even when oversized
+    const passed = processDownstreamResult({
+      toolName: "fs__read_text_file",
+      result: { content: [{ type: "text", text: "line\n".repeat(1000) }] },
+      cache,
+      stats,
+      tokenThreshold: 100,
+      ttlMinutes: 30,
+      passthroughPatterns: ["fs__read_*"],
+    });
+    expect(passed.content[0].type).toBe("text");
+    expect(
+      passed.content[0].type === "text" ? passed.content[0].text : ""
+    ).not.toContain("[mcp-siphon] Output sieved");
+    expect(cache.size).toBe(0);
+
+    // sieve_raw returns full cached text (and caps if over maxRawTokens)
+    const entry = cache.set({
+      toolName: "github__get_issue",
+      rawText: "full-raw-payload",
+      isJson: false,
+      rawTokens: 5000,
+      summaryTokens: 100,
+    });
+    const rawOk = handleSieveRaw({ id: entry.id }, cache, stats, 16000);
+    expect(rawOk.isError).toBeUndefined();
+    expect(rawOk.text).toBe("full-raw-payload");
   });
 });

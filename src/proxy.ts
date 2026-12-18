@@ -15,10 +15,12 @@ import {
   McpConfigFile,
   SieveOptions,
   estimateTokens,
+  matchesPassthrough,
 } from "./config.js";
 import { buildSievedSummary } from "./summarizers/index.js";
 import { handleSieveGrep, handleSieveSlice } from "./tools/grep.js";
 import { handleSieveQuery } from "./tools/query.js";
+import { handleSieveRaw } from "./tools/raw.js";
 import { handleSieveStats } from "./tools/stats.js";
 
 const NAMESPACE_SEP = "__";
@@ -36,7 +38,7 @@ interface RoutedTool {
   tool: Tool;
 }
 
-const HELPER_TOOLS: Tool[] = [
+export const HELPER_TOOLS: Tool[] = [
   {
     name: "sieve_query",
     description:
@@ -104,6 +106,21 @@ const HELPER_TOOLS: Tool[] = [
     },
   },
   {
+    name: "sieve_raw",
+    description:
+      "Retrieve the full raw cached output for a cache ID (capped at maxRawTokens) when a summary is insufficient.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Cache ID returned in the [mcp-siphon] summary.",
+        },
+      },
+      required: ["id"],
+    },
+  },
+  {
     name: "sieve_stats",
     description:
       "Show mcp-siphon session statistics including gross and net token savings.",
@@ -139,10 +156,28 @@ export function processDownstreamResult(params: {
   stats: StatsTracker;
   tokenThreshold: number;
   ttlMinutes: number;
+  passthroughPatterns?: string[];
 }): CallToolResult {
-  const { toolName, result, cache, stats, tokenThreshold, ttlMinutes } = params;
+  const {
+    toolName,
+    result,
+    cache,
+    stats,
+    tokenThreshold,
+    ttlMinutes,
+    passthroughPatterns = [],
+  } = params;
 
   if (result.isError) {
+    return result;
+  }
+
+  if (matchesPassthrough(toolName, passthroughPatterns)) {
+    const textTokens = result.content.reduce(
+      (sum, b) => (b.type === "text" ? sum + estimateTokens(b.text) : sum),
+      0
+    );
+    stats.recordPassthrough(textTokens);
     return result;
   }
 
@@ -327,6 +362,19 @@ export class SieveProxy {
         };
       }
 
+      if (name === "sieve_raw") {
+        const res = handleSieveRaw(
+          { id: String(args.id ?? "") },
+          this.cache,
+          this.stats,
+          this.options.maxRawTokens
+        );
+        return {
+          content: [{ type: "text", text: res.text }],
+          isError: res.isError,
+        };
+      }
+
       if (name === "sieve_stats") {
         const res = handleSieveStats(this.cache, this.stats);
         return {
@@ -372,6 +420,7 @@ export class SieveProxy {
         stats: this.stats,
         tokenThreshold: this.options.tokenThreshold,
         ttlMinutes: Math.round(this.options.ttlMs / 60000),
+        passthroughPatterns: this.options.passthroughPatterns,
       });
     });
   }
@@ -388,6 +437,12 @@ export class SieveProxy {
     const { tools } = await client.listTools();
     for (const tool of tools) {
       const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
+      const existing = this.toolMap.get(namespacedName);
+      if (existing && existing.serverName !== serverName) {
+        process.stderr.write(
+          `[mcp-siphon] Warning: tool name collision on "${namespacedName}" (between "${existing.serverName}" and "${serverName}")\n`
+        );
+      }
       this.toolMap.set(namespacedName, {
         namespacedName,
         serverName,

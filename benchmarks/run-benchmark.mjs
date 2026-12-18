@@ -179,6 +179,12 @@ async function main() {
       throw new Error("Small pass-through check failed");
     }
 
+    const sieveToolList = await sieveClient.listTools();
+    const helperSchemas = sieveToolList.tools.filter((t) =>
+      t.name.startsWith("sieve_")
+    );
+    const helperSchemaTokens = estimateTokens(JSON.stringify(helperSchemas));
+
     const statsRes = await sieveClient.callTool({
       name: "sieve_stats",
       arguments: {},
@@ -190,6 +196,9 @@ async function main() {
     ).toFixed(1);
 
     console.log("\n=== mcp-siphon Deterministic Stdio Benchmark Results ===");
+    console.log(
+      `Note: chars/4 estimate, scripted 1-shot retrieval; helper tool schema overhead = ~${helperSchemaTokens} tokens/request (${helperSchemas.length} sieve_* tools)`
+    );
     console.table(rows);
     console.log(
       `Total Raw Tokens: ${totalRawTokens} | Total Net Tokens (Summary + Follow-up): ${totalNetSieveTokens} | Overall Net Saved: ${overallSavedPct}%\n`

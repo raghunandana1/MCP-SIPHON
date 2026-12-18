@@ -1,13 +1,25 @@
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+function writeFileAtomic(
+  targetPath: string,
+  content: string,
+  mode?: number
+): void {
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  writeFileSync(tmpPath, content, mode !== undefined ? { mode } : undefined);
+  renameSync(tmpPath, targetPath);
+}
 
 export interface ClientTarget {
   label: string;
@@ -110,18 +122,24 @@ export function wrapClientConfig(params: {
     };
   }
 
-  mkdirSync(siphonDir, { recursive: true });
+  mkdirSync(siphonDir, { recursive: true, mode: 0o700 });
 
   const backupPath = `${configPath}.backup.json`;
   if (!existsSync(backupPath)) {
     copyFileSync(configPath, backupPath);
+    try {
+      chmodSync(backupPath, 0o600);
+    } catch {
+      // Ignore chmod failures on platforms/filesystems that don't support POSIX modes.
+    }
   }
 
   const safeSlug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const upstreamPath = join(siphonDir, `${safeSlug}-upstream.json`);
-  writeFileSync(
+  writeFileAtomic(
     upstreamPath,
-    JSON.stringify({ mcpServers: serverMap }, null, 2) + "\n"
+    JSON.stringify({ mcpServers: serverMap }, null, 2) + "\n",
+    0o600
   );
 
   const args = [entrypointPath, "--config", upstreamPath];
@@ -139,7 +157,7 @@ export function wrapClientConfig(params: {
     },
   };
 
-  writeFileSync(configPath, JSON.stringify(updated, null, 2) + "\n");
+  writeFileAtomic(configPath, JSON.stringify(updated, null, 2) + "\n", 0o600);
 
   return {
     label,
