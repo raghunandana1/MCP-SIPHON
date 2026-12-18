@@ -164,6 +164,8 @@ export function printUsageAndExit(code: number): never {
     "mcp-siphon — Zero-config MCP proxy that sieves oversized tool outputs",
     "",
     "Usage:",
+    "  mcp-siphon --init [config.json]       Auto-wrap Cursor / Claude / Antigravity configs",
+    "  mcp-siphon --restore [config.json]    Restore original configs from backup",
     "  mcp-siphon --config <mcp.json> [options]",
     "",
     "Options:",

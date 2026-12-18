@@ -48,24 +48,35 @@ Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-
 
 To run a live LLM accuracy (`Pass@1`) benchmark with **MCPMark** (`arXiv:2509.24002`), see [benchmarks/README.md](benchmarks/README.md).
 
-## Quick Start
+## Quick Start (Zero Manual JSON)
 
-1. Build locally:
+1. Clone and build:
 
 ```bash
+git clone https://github.com/raghunandana1/MCP-SIPHON.git
+cd MCP-SIPHON
 npm install
 npm run build
 ```
 
-2. Point your MCP client (Cursor, Claude Desktop, Antigravity, etc.) at `mcp-siphon` with your existing `mcpServers` JSON file:
+2. Auto-wrap your AI app's existing MCP servers (Cursor, Claude Desktop, Antigravity, Windsurf):
+
+```bash
+node dist/index.js --init
+```
+
+3. Restart or reload your AI app. That's it — oversized tool outputs (>2,000 tokens) are now sieved automatically in the background. *(To undo anytime, run `node dist/index.js --restore`.)*
+
+<details>
+<summary>Manual MCP config (if you prefer configuring by hand)</summary>
 
 ```json
 {
   "mcpServers": {
-    "sieve": {
+    "siphon": {
       "command": "node",
       "args": [
-        "/path/to/mcp-siphon/dist/index.js",
+        "/path/to/MCP-SIPHON/dist/index.js",
         "--config",
         "/path/to/your/mcp.json"
       ]
@@ -73,6 +84,8 @@ npm run build
   }
 }
 ```
+
+</details>
 
 ### CLI Options
 
