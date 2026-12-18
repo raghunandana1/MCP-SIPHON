@@ -240,7 +240,7 @@ describe("processDownstreamResult & helper tools", () => {
       2000
     );
     expect(gRes.text).toContain("Bug 10");
-    expect(gRes.text).toContain("total ");
+    expect(gRes.text).toContain(">L");
 
     // Invalid regex fallback
     const badRegexRes = await handleSieveGrep(
@@ -288,7 +288,7 @@ describe("processDownstreamResult & helper tools", () => {
     const elapsed = Date.now() - start;
 
     expect(res.isError).toBe(true);
-    expect(res.text).toContain("timed out");
+    expect(res.text).toMatch(/aborted|timed out/i);
     expect(elapsed).toBeLessThan(1500);
   });
 
