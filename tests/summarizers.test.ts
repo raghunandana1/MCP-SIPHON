@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSievedSummary } from "../src/summarizers/index.js";
+import { buildSievedSummary, tryParseJson } from "../src/summarizers/index.js";
 import { summarizeJson } from "../src/summarizers/json.js";
 import { deduplicateLines, summarizeText } from "../src/summarizers/text.js";
 
@@ -49,9 +49,34 @@ describe("summarizeText", () => {
     expect(res.preview).toContain("lines omitted");
     expect(res.preview).toContain("log line 60");
   });
+
+  it("handles Unicode and CJK text cleanly", () => {
+    const raw = Array.from(
+      { length: 40 },
+      (_, i) => `第${i + 1}行: データ処理エラー 🚀`
+    ).join("\n");
+    const res = summarizeText(raw);
+    expect(res.structure).toContain("40 lines");
+    expect(res.preview).toContain("第1行: データ処理エラー 🚀");
+    expect(res.preview).toContain("第40行: データ処理エラー 🚀");
+  });
 });
 
-describe("buildSievedSummary", () => {
+describe("buildSievedSummary & tryParseJson", () => {
+  it("treats JSON-with-prefix and invalid JSON as plain text", () => {
+    expect(tryParseJson('Here is the JSON: {"a": 1}').isJson).toBe(false);
+    expect(tryParseJson("{not valid json").isJson).toBe(false);
+
+    const prefixed = buildSievedSummary({
+      cacheId: "out_pref",
+      rawText: 'Result:\n{"id": 1}\nDone.',
+      rawTokens: 2500,
+      ttlMinutes: 30,
+    });
+    expect(prefixed.isJson).toBe(false);
+    expect(prefixed.summaryText).toContain("sieve_grep");
+  });
+
   it("routes JSON payloads to JSON summarizer and includes cache ID", () => {
     const rawText = JSON.stringify([{ id: 1, title: "Hello" }]);
     const summary = buildSievedSummary({
@@ -66,7 +91,8 @@ describe("buildSievedSummary", () => {
   });
 
   it("routes non-JSON text to text summarizer", () => {
-    const rawText = "ERROR: connection refused\n" + "at foo (bar.ts:10)\n".repeat(5);
+    const rawText =
+      "ERROR: connection refused\n" + "at foo (bar.ts:10)\n".repeat(5);
     const summary = buildSievedSummary({
       cacheId: "out_1234",
       rawText,

@@ -7,6 +7,7 @@ import {
   CallToolResult,
   ListToolsRequestSchema,
   Tool,
+  ToolListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { SieveCache, StatsTracker } from "./cache.js";
 import {
@@ -45,7 +46,8 @@ const HELPER_TOOLS: Tool[] = [
       properties: {
         id: {
           type: "string",
-          description: "Cache ID returned in the [mcp-sieve] summary (e.g. out_8f3a).",
+          description:
+            "Cache ID returned in the [mcp-sieve] summary (e.g. out_8f3a).",
         },
         expr: {
           type: "string",
@@ -127,7 +129,8 @@ function buildChildEnv(
 
 /**
  * Core sieving logic for a downstream CallToolResult.
- * Passes through errors, non-text blocks, and text below tokenThreshold.
+ * Passes through errors, structuredContent (to preserve outputSchema), non-text blocks,
+ * and responses whose combined text tokens are at or below tokenThreshold.
  */
 export function processDownstreamResult(params: {
   toolName: string;
@@ -143,59 +146,77 @@ export function processDownstreamResult(params: {
     return result;
   }
 
-  let modified = false;
-  const newContent = result.content.map((block) => {
-    if (block.type !== "text") {
-      return block;
-    }
-
-    const rawTokens = estimateTokens(block.text);
-    if (rawTokens <= tokenThreshold) {
-      stats.recordPassthrough(rawTokens);
-      return block;
-    }
-
-    const summary = buildSievedSummary({
-      cacheId: "__pending__",
-      rawText: block.text,
-      rawTokens,
-      ttlMinutes,
-    });
-
-    const entry = cache.set({
-      toolName,
-      rawText: block.text,
-      parsedJson: summary.parsedJson,
-      isJson: summary.isJson,
-      rawTokens,
-      summaryTokens: summary.summaryTokens,
-    });
-
-    // Re-render with the assigned cache ID so IDs stay consistent.
-    const finalSummary = buildSievedSummary({
-      cacheId: entry.id,
-      rawText: block.text,
-      rawTokens,
-      ttlMinutes,
-    });
-    entry.summaryTokens = finalSummary.summaryTokens;
-
-    stats.recordSieved(rawTokens, finalSummary.summaryTokens);
-    modified = true;
-
-    return {
-      type: "text" as const,
-      text: finalSummary.summaryText,
-    };
-  });
-
-  if (!modified) {
+  // Pass through structuredContent untouched so client outputSchema validation never breaks.
+  if (result.structuredContent !== undefined) {
+    const textTokens = result.content.reduce(
+      (sum, b) => (b.type === "text" ? sum + estimateTokens(b.text) : sum),
+      0
+    );
+    const structuredTokens = estimateTokens(
+      JSON.stringify(result.structuredContent)
+    );
+    stats.recordPassthrough(textTokens + structuredTokens);
     return result;
   }
 
+  const textBlocks: string[] = [];
+  const nonTextBlocks: CallToolResult["content"] = [];
+
+  for (const block of result.content) {
+    if (block.type === "text") {
+      textBlocks.push(block.text);
+    } else {
+      nonTextBlocks.push(block);
+    }
+  }
+
+  if (textBlocks.length === 0) {
+    return result;
+  }
+
+  const combinedText = textBlocks.join("\n\n");
+  const rawTokens = estimateTokens(combinedText);
+
+  if (rawTokens <= tokenThreshold) {
+    stats.recordPassthrough(rawTokens);
+    return result;
+  }
+
+  const initialSummary = buildSievedSummary({
+    cacheId: "__pending__",
+    rawText: combinedText,
+    rawTokens,
+    ttlMinutes,
+  });
+
+  const entry = cache.set({
+    toolName,
+    rawText: combinedText,
+    parsedJson: initialSummary.parsedJson,
+    isJson: initialSummary.isJson,
+    rawTokens,
+    summaryTokens: initialSummary.summaryTokens,
+  });
+
+  const finalSummary = buildSievedSummary({
+    cacheId: entry.id,
+    rawText: combinedText,
+    rawTokens,
+    ttlMinutes,
+  });
+  entry.summaryTokens = finalSummary.summaryTokens;
+
+  stats.recordSieved(rawTokens, finalSummary.summaryTokens);
+
   return {
     ...result,
-    content: newContent,
+    content: [
+      {
+        type: "text" as const,
+        text: finalSummary.summaryText,
+      },
+      ...nonTextBlocks,
+    ],
   };
 }
 
@@ -211,7 +232,12 @@ export class SieveProxy {
   constructor(config: McpConfigFile, options: SieveOptions) {
     this.config = config;
     this.options = options;
-    this.cache = new SieveCache(options.ttlMs, options.maxCacheEntries);
+    this.cache = new SieveCache(
+      options.ttlMs,
+      options.maxCacheEntries,
+      undefined,
+      options.maxCacheBytes
+    );
     this.stats = new StatsTracker();
 
     this.server = new Server(
@@ -221,7 +247,7 @@ export class SieveProxy {
       },
       {
         capabilities: {
-          tools: {},
+          tools: { listChanged: true },
         },
       }
     );
@@ -262,7 +288,7 @@ export class SieveProxy {
       }
 
       if (name === "sieve_grep") {
-        const res = handleSieveGrep(
+        const res = await handleSieveGrep(
           {
             id: String(args.id ?? ""),
             pattern: String(args.pattern ?? ""),
@@ -347,24 +373,15 @@ export class SieveProxy {
     });
   }
 
-  private async connectDownstream(
+  private async refreshServerTools(
     serverName: string,
-    cfg: DownstreamServerConfig
+    client: Client
   ): Promise<void> {
-    const transport = new StdioClientTransport({
-      command: cfg.command,
-      args: cfg.args ?? [],
-      env: buildChildEnv(cfg.env),
-    });
-
-    const client = new Client(
-      { name: `mcp-sieve-client-${serverName}`, version: "0.1.0" },
-      { capabilities: {} }
-    );
-
-    await client.connect(transport);
-    this.downstreams.set(serverName, { name: serverName, client, transport });
-
+    for (const [key, val] of this.toolMap) {
+      if (val.serverName === serverName) {
+        this.toolMap.delete(key);
+      }
+    }
     const { tools } = await client.listTools();
     for (const tool of tools) {
       const namespacedName = `${serverName}${NAMESPACE_SEP}${tool.name}`;
@@ -375,6 +392,42 @@ export class SieveProxy {
         tool,
       });
     }
+  }
+
+  private async connectDownstream(
+    serverName: string,
+    cfg: DownstreamServerConfig
+  ): Promise<void> {
+    const transport = new StdioClientTransport({
+      command: cfg.command,
+      args: cfg.args ?? [],
+      env: buildChildEnv(cfg.env),
+      cwd: cfg.cwd,
+    });
+
+    const client = new Client(
+      { name: `mcp-sieve-client-${serverName}`, version: "0.1.0" },
+      { capabilities: {} }
+    );
+
+    client.setNotificationHandler(
+      ToolListChangedNotificationSchema,
+      async () => {
+        try {
+          await this.refreshServerTools(serverName, client);
+          await this.server.sendToolListChanged();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          process.stderr.write(
+            `[mcp-sieve] Failed to refresh tools for "${serverName}": ${msg}\n`
+          );
+        }
+      }
+    );
+
+    await client.connect(transport);
+    this.downstreams.set(serverName, { name: serverName, client, transport });
+    await this.refreshServerTools(serverName, client);
   }
 
   async start(): Promise<void> {

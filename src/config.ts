@@ -5,6 +5,8 @@ export interface DownstreamServerConfig {
   command: string;
   args?: string[];
   env?: Record<string, string>;
+  cwd?: string;
+  url?: string;
 }
 
 export interface McpConfigFile {
@@ -17,13 +19,15 @@ export interface SieveOptions {
   maxHelperTokens: number;
   ttlMs: number;
   maxCacheEntries: number;
+  maxCacheBytes: number;
 }
 
 export const DEFAULT_OPTIONS: Omit<SieveOptions, "configPath"> = {
   tokenThreshold: 2000,
   maxHelperTokens: 2000,
-  ttlMs: 30 * 60 * 1000, // 30 minutes
+  ttlMs: 30 * 60 * 1000, // 30 minutes (sliding)
   maxCacheEntries: 200,
+  maxCacheBytes: 100 * 1024 * 1024, // 100 MB
 };
 
 /**
@@ -64,11 +68,16 @@ export function loadMcpConfig(configPath: string): McpConfigFile {
 
   const servers = (parsed as { mcpServers: Record<string, unknown> }).mcpServers;
   for (const [name, cfg] of Object.entries(servers)) {
-    if (
-      typeof cfg !== "object" ||
-      cfg === null ||
-      typeof (cfg as { command?: unknown }).command !== "string"
-    ) {
+    if (typeof cfg !== "object" || cfg === null) {
+      throw new Error(`Invalid server entry "${name}" in ${absPath}.`);
+    }
+    const record = cfg as Record<string, unknown>;
+    if (typeof record.url === "string") {
+      throw new Error(
+        `Remote MCP server "${name}" uses "url" (${record.url}), which is not supported yet (mcp-sieve currently supports stdio downstreams only).`
+      );
+    }
+    if (typeof record.command !== "string") {
       throw new Error(
         `Invalid server entry "${name}" in ${absPath}: missing string "command".`
       );
@@ -87,6 +96,7 @@ export function parseCliArgs(argv: string[]): SieveOptions {
   let maxHelperTokens = DEFAULT_OPTIONS.maxHelperTokens;
   let ttlMs = DEFAULT_OPTIONS.ttlMs;
   let maxCacheEntries = DEFAULT_OPTIONS.maxCacheEntries;
+  let maxCacheBytes = DEFAULT_OPTIONS.maxCacheBytes;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -123,6 +133,13 @@ export function parseCliArgs(argv: string[]): SieveOptions {
       }
       maxCacheEntries = Math.floor(val);
       i++;
+    } else if (arg === "--max-mb" && next) {
+      const val = Number(next);
+      if (!Number.isFinite(val) || val <= 0) {
+        throw new Error(`Invalid --max-mb value: ${next}`);
+      }
+      maxCacheBytes = Math.floor(val * 1024 * 1024);
+      i++;
     } else if (arg === "--help" || arg === "-h") {
       printUsageAndExit(0);
     }
@@ -138,6 +155,7 @@ export function parseCliArgs(argv: string[]): SieveOptions {
     maxHelperTokens,
     ttlMs,
     maxCacheEntries,
+    maxCacheBytes,
   };
 }
 
@@ -152,8 +170,9 @@ export function printUsageAndExit(code: number): never {
     "  -c, --config <path>          Path to standard mcpServers JSON config (required)",
     "  -t, --threshold <tokens>     Token threshold before sieving (default: 2000)",
     "  --max-helper-tokens <tokens> Max tokens returned by sieve_* tools (default: 2000)",
-    "  --ttl-minutes <minutes>      Cache entry TTL in minutes (default: 30)",
+    "  --ttl-minutes <minutes>      Sliding cache entry TTL in minutes (default: 30)",
     "  --max-entries <count>        Max in-memory LRU cache entries (default: 200)",
+    "  --max-mb <megabytes>         Max total cached bytes in memory (default: 100)",
     "  -h, --help                   Show this help message",
   ].join("\n");
   process.stderr.write(msg + "\n");

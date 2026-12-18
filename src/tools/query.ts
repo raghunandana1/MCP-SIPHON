@@ -1,4 +1,4 @@
-import jmespath from "jmespath";
+import { search } from "@jmespath-community/jmespath";
 import { SieveCache, StatsTracker } from "../cache.js";
 import { capHelperOutput, resolveCacheEntry } from "./common.js";
 
@@ -28,7 +28,7 @@ export function handleSieveQuery(
 
   let queryResult: unknown;
   try {
-    queryResult = jmespath.search(entry.parsedJson, args.expr);
+    queryResult = search(entry.parsedJson as Parameters<typeof search>[0], args.expr);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {

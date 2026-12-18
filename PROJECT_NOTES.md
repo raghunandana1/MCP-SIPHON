@@ -43,9 +43,9 @@ The proxy leaves responses untouched when:
 ## What Was Built (MVP)
 
 ### 1. Project & Tooling Setup
-- Initialized local git repo at `/Users/tzierrr/.gemini/antigravity/scratch/mcp-sieve`
+- Initialized git repository
 - Configured TypeScript (`ES2022` / `NodeNext`, strict mode) in `tsconfig.json`
-- Installed `@modelcontextprotocol/sdk` (`1.32.3`), `jmespath`, `typescript`, and `vitest`
+- Installed `@modelcontextprotocol/sdk` (`1.32.3`), `@jmespath-community/jmespath` (`1.6.0`), `typescript`, and `vitest`
 - Added `LICENSE` (MIT), `.gitignore`, and `README.md`
 
 ### 2. CLI & Configuration (`src/index.ts`, `src/config.ts`)

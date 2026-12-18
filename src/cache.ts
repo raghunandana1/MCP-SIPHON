@@ -4,8 +4,11 @@ export interface CacheEntry {
   id: string;
   toolName: string;
   rawText: string;
+  /** Pretty-printed copy for JSON so sieve_grep/sieve_slice work on minified payloads. */
+  grepText: string;
   parsedJson?: unknown;
   isJson: boolean;
+  byteSize: number;
   rawTokens: number;
   summaryTokens: number;
   createdAt: number;
@@ -28,6 +31,7 @@ export interface SieveStatsSnapshot {
   grossTokensSaved: number;
   netTokensSaved: number;
   activeCacheEntries: number;
+  activeCacheBytes: number;
 }
 
 export class SieveCache {
@@ -35,16 +39,20 @@ export class SieveCache {
   private readonly expiredIds = new Map<string, number>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
+  private readonly maxBytes: number;
   private readonly now: () => number;
+  private currentBytes = 0;
 
   constructor(
     ttlMs: number,
     maxEntries: number,
-    now: () => number = () => Date.now()
+    now: () => number = () => Date.now(),
+    maxBytes: number = 100 * 1024 * 1024
   ) {
     this.ttlMs = ttlMs;
     this.maxEntries = maxEntries;
     this.now = now;
+    this.maxBytes = maxBytes;
   }
 
   private generateId(): string {
@@ -53,6 +61,11 @@ export class SieveCache {
       id = `out_${randomBytes(2).toString("hex")}`;
     } while (this.entries.has(id) || this.expiredIds.has(id));
     return id;
+  }
+
+  private deleteEntry(id: string, entry: CacheEntry): void {
+    this.entries.delete(id);
+    this.currentBytes = Math.max(0, this.currentBytes - entry.byteSize);
   }
 
   set(params: {
@@ -65,11 +78,26 @@ export class SieveCache {
   }): CacheEntry {
     this.pruneExpired();
 
-    if (this.entries.size >= this.maxEntries) {
-      // Map preserves insertion order; first key is least-recently-used.
+    const grepText =
+      params.isJson && params.parsedJson !== undefined
+        ? JSON.stringify(params.parsedJson, null, 2)
+        : params.rawText;
+
+    const byteSize =
+      Buffer.byteLength(params.rawText, "utf8") +
+      (grepText === params.rawText ? 0 : Buffer.byteLength(grepText, "utf8"));
+
+    // Evict LRU entries until both entry-count and byte-size bounds are satisfied.
+    while (
+      this.entries.size > 0 &&
+      (this.entries.size >= this.maxEntries ||
+        this.currentBytes + byteSize > this.maxBytes)
+    ) {
       const oldestKey = this.entries.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.entries.delete(oldestKey);
+      if (oldestKey === undefined) break;
+      const oldest = this.entries.get(oldestKey);
+      if (oldest) {
+        this.deleteEntry(oldestKey, oldest);
       }
     }
 
@@ -79,15 +107,20 @@ export class SieveCache {
       id,
       toolName: params.toolName,
       rawText: params.rawText,
+      grepText,
       parsedJson: params.parsedJson,
       isJson: params.isJson,
+      byteSize,
       rawTokens: params.rawTokens,
       summaryTokens: params.summaryTokens,
       createdAt,
       expiresAt: createdAt + this.ttlMs,
     };
 
-    this.entries.set(id, entry);
+    if (byteSize <= this.maxBytes) {
+      this.entries.set(id, entry);
+      this.currentBytes += byteSize;
+    }
     return entry;
   }
 
@@ -97,11 +130,12 @@ export class SieveCache {
 
     if (existing) {
       if (current > existing.expiresAt) {
-        this.entries.delete(id);
+        this.deleteEntry(id, existing);
         this.expiredIds.set(id, existing.expiresAt);
         return { status: "expired", id, expiredAt: existing.expiresAt };
       }
-      // Refresh LRU position on hit.
+      // Refresh LRU position and sliding TTL on hit.
+      existing.expiresAt = current + this.ttlMs;
       this.entries.delete(id);
       this.entries.set(id, existing);
       return { status: "hit", entry: existing };
@@ -120,15 +154,19 @@ export class SieveCache {
     return this.entries.size;
   }
 
+  get totalBytes(): number {
+    this.pruneExpired();
+    return this.currentBytes;
+  }
+
   private pruneExpired(): void {
     const current = this.now();
     for (const [id, entry] of this.entries) {
       if (current > entry.expiresAt) {
-        this.entries.delete(id);
+        this.deleteEntry(id, entry);
         this.expiredIds.set(id, entry.expiresAt);
       }
     }
-    // Keep expiredIds bounded so long-running processes don't leak memory.
     while (this.expiredIds.size > this.maxEntries * 4) {
       const oldest = this.expiredIds.keys().next().value;
       if (oldest === undefined) break;
@@ -165,7 +203,10 @@ export class StatsTracker {
     this.helperTokensReturned += returnedTokens;
   }
 
-  snapshot(activeCacheEntries: number): SieveStatsSnapshot {
+  snapshot(
+    activeCacheEntries: number,
+    activeCacheBytes = 0
+  ): SieveStatsSnapshot {
     const grossTokensSaved = Math.max(
       0,
       this.rawTokensTotal - this.summaryTokensTotal
@@ -186,6 +227,7 @@ export class StatsTracker {
       grossTokensSaved,
       netTokensSaved,
       activeCacheEntries,
+      activeCacheBytes,
     };
   }
 }

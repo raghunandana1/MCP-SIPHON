@@ -1,8 +1,11 @@
+import { Worker } from "node:worker_threads";
 import { SieveCache, StatsTracker } from "../cache.js";
 import { capHelperOutput, resolveCacheEntry } from "./common.js";
 
 const MAX_PATTERN_LENGTH = 200;
 const MAX_MATCHES = 100;
+const MAX_REGEX_LINE_CHARS = 10_000;
+const DEFAULT_REGEX_TIMEOUT_MS = 250;
 
 export interface SieveGrepArgs {
   id: string;
@@ -16,55 +19,125 @@ export interface SieveSliceArgs {
   end: number;
 }
 
-function buildMatcher(pattern: string): {
-  test: (line: string) => boolean;
-  note?: string;
-} {
-  if (pattern.length > MAX_PATTERN_LENGTH) {
-    const literal = pattern.slice(0, MAX_PATTERN_LENGTH);
-    return {
-      test: (line) => line.includes(literal),
-      note: `Pattern exceeded ${MAX_PATTERN_LENGTH} chars; used literal substring match.`,
-    };
+const REGEX_WORKER_SOURCE = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { lines, pattern, maxMatches, maxLineChars } = workerData;
+const regex = new RegExp(pattern, "i");
+const matches = [];
+for (let i = 0; i < lines.length; i++) {
+  const line = lines[i].length > maxLineChars ? lines[i].slice(0, maxLineChars) : lines[i];
+  if (regex.test(line)) {
+    matches.push(i);
+    if (matches.length >= maxMatches) break;
   }
+}
+parentPort.postMessage(matches);
+`;
 
+function isValidRegex(pattern: string): boolean {
   try {
-    const regex = new RegExp(pattern, "i");
-    return { test: (line) => regex.test(line) };
+    new RegExp(pattern, "i");
+    return true;
   } catch {
-    return {
-      test: (line) => line.toLowerCase().includes(pattern.toLowerCase()),
-      note: "Invalid regex syntax; fell back to case-insensitive literal match.",
-    };
+    return false;
   }
 }
 
-export function handleSieveGrep(
+function runRegexInWorker(
+  lines: string[],
+  pattern: string,
+  timeoutMs: number
+): Promise<{ status: "ok"; indices: number[] } | { status: "timeout" }> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(REGEX_WORKER_SOURCE, {
+      eval: true,
+      workerData: {
+        lines,
+        pattern,
+        maxMatches: MAX_MATCHES,
+        maxLineChars: MAX_REGEX_LINE_CHARS,
+      },
+    });
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      void worker.terminate();
+      resolve({ status: "timeout" });
+    }, timeoutMs);
+
+    worker.once("message", (indices: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status: "ok", indices });
+    });
+
+    worker.once("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+function findLiteralMatches(lines: string[], pattern: string): number[] {
+  const needle = pattern.toLowerCase();
+  const matches: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].toLowerCase().includes(needle)) {
+      matches.push(i);
+      if (matches.length >= MAX_MATCHES) break;
+    }
+  }
+  return matches;
+}
+
+export async function handleSieveGrep(
   args: SieveGrepArgs,
   cache: SieveCache,
   stats: StatsTracker,
-  maxHelperTokens: number
-): { text: string; isError?: boolean } {
+  maxHelperTokens: number,
+  regexTimeoutMs: number = DEFAULT_REGEX_TIMEOUT_MS
+): Promise<{ text: string; isError?: boolean }> {
   const resolved = resolveCacheEntry(cache, args.id);
   if (!resolved.ok) {
     return { text: resolved.errorText, isError: true };
   }
 
-  const lines = resolved.entry.rawText.split(/\r?\n/);
+  const lines = resolved.entry.grepText.split(/\r?\n/);
   const ctx = Math.max(0, Math.min(20, Math.floor(args.context_lines ?? 2)));
-  const matcher = buildMatcher(args.pattern);
 
-  const matchedLineIndices: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (matcher.test(lines[i])) {
-      matchedLineIndices.push(i);
-      if (matchedLineIndices.length >= MAX_MATCHES) break;
+  let matchedLineIndices: number[];
+  let note: string | undefined;
+
+  if (args.pattern.length > MAX_PATTERN_LENGTH) {
+    const literal = args.pattern.slice(0, MAX_PATTERN_LENGTH);
+    note = `Pattern exceeded ${MAX_PATTERN_LENGTH} chars; used literal substring match.`;
+    matchedLineIndices = findLiteralMatches(lines, literal);
+  } else if (!isValidRegex(args.pattern)) {
+    note = "Invalid regex syntax; fell back to case-insensitive literal match.";
+    matchedLineIndices = findLiteralMatches(lines, args.pattern);
+  } else {
+    const workerRes = await runRegexInWorker(
+      lines,
+      args.pattern,
+      regexTimeoutMs
+    );
+    if (workerRes.status === "timeout") {
+      return {
+        text: `[mcp-sieve] Regex "${args.pattern}" timed out after ${regexTimeoutMs}ms (possible catastrophic backtracking / ReDoS). Simplify the pattern or use a literal substring.`,
+        isError: true,
+      };
     }
+    matchedLineIndices = workerRes.indices;
   }
 
   if (matchedLineIndices.length === 0) {
-    const note = matcher.note ? ` (${matcher.note})` : "";
-    const msg = `[mcp-sieve] No matches for "${args.pattern}" in ${args.id} (${lines.length} lines)${note}.`;
+    const noteSuffix = note ? ` (${note})` : "";
+    const msg = `[mcp-sieve] No matches for "${args.pattern}" in ${args.id} (${lines.length} lines)${noteSuffix}.`;
     stats.recordHelperCall(Math.ceil(msg.length / 4));
     return { text: msg };
   }
@@ -83,8 +156,8 @@ export function handleSieveGrep(
   }
 
   const outLines: string[] = [];
-  if (matcher.note) {
-    outLines.push(`[mcp-sieve] Note: ${matcher.note}`);
+  if (note) {
+    outLines.push(`[mcp-sieve] Note: ${note}`);
   }
   outLines.push(
     `[mcp-sieve] Found ${matchedLineIndices.length}${matchedLineIndices.length >= MAX_MATCHES ? "+" : ""} matching lines in ${args.id} (total ${lines.length} lines):`
@@ -118,7 +191,7 @@ export function handleSieveSlice(
     return { text: resolved.errorText, isError: true };
   }
 
-  const lines = resolved.entry.rawText.split(/\r?\n/);
+  const lines = resolved.entry.grepText.split(/\r?\n/);
   const startLine = Math.max(1, Math.floor(args.start));
   const endLine = Math.min(lines.length, Math.floor(args.end));
 
