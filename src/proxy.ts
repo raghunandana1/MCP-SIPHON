@@ -228,6 +228,7 @@ export class SieveProxy {
   private readonly server: Server;
   private readonly downstreams = new Map<string, DownstreamHandle>();
   private readonly toolMap = new Map<string, RoutedTool>();
+  private downstreamsReady: Promise<void> = Promise.resolve();
 
   constructor(config: McpConfigFile, options: SieveOptions) {
     this.config = config;
@@ -257,6 +258,7 @@ export class SieveProxy {
 
   private registerHandlers(): void {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+      await this.downstreamsReady;
       const downstreamTools = Array.from(this.toolMap.values()).map((rt) => ({
         ...rt.tool,
         name: rt.namespacedName,
@@ -269,6 +271,7 @@ export class SieveProxy {
     });
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      await this.downstreamsReady;
       const { name, arguments: args = {} } = request.params;
 
       if (name === "sieve_query") {
@@ -431,8 +434,13 @@ export class SieveProxy {
   }
 
   async start(): Promise<void> {
+    // Connect upstream stdio transport immediately so MCP `initialize` never times out
+    // while slow downstream servers (e.g. `npx`) are starting up.
+    const serverTransport = new StdioServerTransport();
+    await this.server.connect(serverTransport);
+
     const entries = Object.entries(this.config.mcpServers);
-    await Promise.all(
+    this.downstreamsReady = Promise.all(
       entries.map(async ([name, cfg]) => {
         try {
           await this.connectDownstream(name, cfg);
@@ -446,13 +454,18 @@ export class SieveProxy {
           );
         }
       })
-    );
+    ).then(async () => {
+      process.stderr.write(
+        `[mcp-siphon] Ready (${this.toolMap.size} downstream tools, threshold=${this.options.tokenThreshold} tokens)\n`
+      );
+      try {
+        await this.server.sendToolListChanged();
+      } catch {
+        // Client may not be listening for notifications yet.
+      }
+    });
 
-    const serverTransport = new StdioServerTransport();
-    await this.server.connect(serverTransport);
-    process.stderr.write(
-      `[mcp-siphon] Ready (${this.toolMap.size} downstream tools, threshold=${this.options.tokenThreshold} tokens)\n`
-    );
+    await this.downstreamsReady;
   }
 
   async close(): Promise<void> {
