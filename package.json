@@ -12,7 +12,8 @@
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "benchmark": "node benchmarks/run-benchmark.mjs"
   },
   "keywords": [
     "mcp",

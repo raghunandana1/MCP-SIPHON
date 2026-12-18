@@ -34,6 +34,20 @@ Existing tools in this space—such as `mcp-router`, `mcp-compress-router`, `mcp
             [Real MCP servers]
 ```
 
+## Benchmark Results (Deterministic Stdio Workload)
+
+Measured via `npm run benchmark` ([benchmarks/run-benchmark.mjs](benchmarks/run-benchmark.mjs)) over real `stdio` MCP using 4 MCPMark-inspired oversized-output scenarios and deterministic `sieve_query` / `sieve_grep` retrieval (no LLM in the loop; tokens estimated via `chars / 4`):
+
+| Scenario | Raw Tokens | Summary + Query | Net Saved | Raw ms | Sieve+Query ms | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| GitHub Issues (50 items JSON) | 10,493 | 335 + 28 = 363 | 96.5% | 1.9 | 33.5 | PASS |
+| Postgres Query (150 rows JSON) | 7,341 | 238 + 41 = 279 | 96.2% | 0.5 | 1.7 | PASS |
+| CI Build Log (543 lines w/ repeats) | 8,064 | 449 + 87 = 536 | 93.4% | 0.3 | 7.6 | PASS |
+| Student Records (150 rows text) | 7,557 | 1,326 + 99 = 1,425 | 81.1% | 0.3 | 5.7 | PASS |
+| **Total** | **33,455** | **2,603** | **92.2%** | — | — | **4/4 PASS** |
+
+To run a live LLM accuracy (`Pass@1`) benchmark with **MCPMark** (`arXiv:2509.24002`), see [benchmarks/README.md](benchmarks/README.md).
+
 ## Quick Start
 
 1. Build locally:
