@@ -4,6 +4,8 @@
 
 A single MCP tool call (like `github__list_issues` or `postgres__query`) can return tens of thousands of tokens of noisy JSON or logs. `mcp-siphon` caches oversized outputs in memory, returns a compact structural summary, and lets the model pull only the fields or lines it needs—with **no LLM in the loop** and **zero API keys**.
 
+> **Early results:** **4/4 Pass@1** with **60.9% fewer API-reported tokens** (`48,774 → 19,055`) on a 4-task `gemini-3.5-flash-lite` live eval (including schema overhead and follow-up turns), and up to **~92% payload reduction** on large outputs in a scripted `stdio` benchmark. External **MCPMark** suite evaluation is next.
+
 > **Existing alternatives:** `mcp-router`, `mcp-compress-router`, `mcp-lazy-proxy`, `terse`, and `Easy MCP Proxy` focus mainly on schema lazy-loading or general proxying. `mcp-siphon` focuses specifically on deterministic output sieving with JMESPath + worker-isolated grep.
 
 ## How It Works
