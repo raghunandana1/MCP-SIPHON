@@ -129,4 +129,66 @@ describe("init and restore CLI helpers", () => {
       rmSync(fakeHome, { recursive: true, force: true });
     }
   });
+
+  it("wraps OpenClaw mcp.servers in ~/.openclaw/openclaw.json, preserves HTTP servers & sibling keys, and restores", () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "mcp-siphon-openclaw-"));
+    try {
+      const openclawDir = join(fakeHome, ".openclaw");
+      mkdirSync(openclawDir, { recursive: true });
+      const openclawCfg = join(openclawDir, "openclaw.json");
+      const original = {
+        agent: { model: "openai/gpt-5" },
+        mcp: {
+          enabled: true,
+          servers: {
+            github: { command: "npx", args: ["-y", "github-mcp"], transport: "stdio" },
+            remoteSse: { url: "https://mcp.example.com/sse", transport: "sse" },
+          },
+        },
+      };
+      writeFileSync(openclawCfg, JSON.stringify(original, null, 2));
+
+      const initRes = runInitCli({
+        homeDir: fakeHome,
+        entrypointPath: "/abs/dist/index.js",
+        threshold: 1800,
+      });
+      const ocRes = initRes.find((r) => r.label === "OpenClaw");
+      expect(ocRes?.status).toBe("wrapped");
+
+      const wrapped = JSON.parse(readFileSync(openclawCfg, "utf8")) as {
+        agent: { model: string };
+        mcp: {
+          enabled: boolean;
+          servers: Record<string, { command?: string; args?: string[]; url?: string; transport?: string }>;
+        };
+      };
+      expect(wrapped.agent.model).toBe("openai/gpt-5");
+      expect(wrapped.mcp.enabled).toBe(true);
+      expect(wrapped.mcp.servers.siphon).toBeDefined();
+      expect(wrapped.mcp.servers.siphon.transport).toBe("stdio");
+      expect(wrapped.mcp.servers.siphon.args).toContain("1800");
+      expect(wrapped.mcp.servers.github).toBeUndefined();
+      expect(wrapped.mcp.servers.remoteSse).toEqual(original.mcp.servers.remoteSse);
+
+      // Post-install server added to OpenClaw config
+      wrapped.mcp.servers.addedLater = { command: "node", args: ["custom.js"] };
+      writeFileSync(openclawCfg, JSON.stringify(wrapped, null, 2));
+
+      const restored = runRestoreCli({ homeDir: fakeHome });
+      expect(restored.find((r) => r.label === "OpenClaw")?.restored).toBe(true);
+
+      const afterRestore = JSON.parse(readFileSync(openclawCfg, "utf8")) as typeof wrapped;
+      expect(afterRestore.mcp.enabled).toBe(true);
+      expect(afterRestore.mcp.servers.siphon).toBeUndefined();
+      expect(afterRestore.mcp.servers.github).toEqual(original.mcp.servers.github);
+      expect(afterRestore.mcp.servers.remoteSse).toEqual(original.mcp.servers.remoteSse);
+      expect(afterRestore.mcp.servers.addedLater).toEqual({
+        command: "node",
+        args: ["custom.js"],
+      });
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
 });

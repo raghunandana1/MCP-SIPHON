@@ -71,26 +71,39 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
- * Loads and validates a standard `mcpServers` JSON config file.
+ * Loads and validates a standard `mcpServers` JSON config file (or OpenClaw's `mcp.servers`).
  */
 export function loadMcpConfig(configPath: string): McpConfigFile {
   const absPath = resolve(configPath);
   const raw = readFileSync(absPath, "utf8");
   const parsed: unknown = JSON.parse(raw);
 
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    !("mcpServers" in parsed) ||
-    typeof (parsed as { mcpServers: unknown }).mcpServers !== "object" ||
-    (parsed as { mcpServers: unknown }).mcpServers === null
-  ) {
+  if (typeof parsed !== "object" || parsed === null) {
     throw new Error(
-      `Invalid MCP config at ${absPath}: expected an object with an "mcpServers" map.`
+      `Invalid MCP config at ${absPath}: expected a JSON object.`
     );
   }
 
-  const servers = (parsed as { mcpServers: Record<string, unknown> }).mcpServers;
+  const root = parsed as Record<string, unknown>;
+  const openClawMcp =
+    typeof root.mcp === "object" && root.mcp !== null
+      ? (root.mcp as Record<string, unknown>)
+      : undefined;
+
+  const rawServers =
+    typeof root.mcpServers === "object" && root.mcpServers !== null
+      ? root.mcpServers
+      : typeof openClawMcp?.servers === "object" && openClawMcp.servers !== null
+        ? openClawMcp.servers
+        : undefined;
+
+  if (!rawServers) {
+    throw new Error(
+      `Invalid MCP config at ${absPath}: expected an "mcpServers" map (or OpenClaw "mcp.servers").`
+    );
+  }
+
+  const servers = rawServers as Record<string, unknown>;
   for (const [name, cfg] of Object.entries(servers)) {
     if (typeof cfg !== "object" || cfg === null) {
       throw new Error(`Invalid server entry "${name}" in ${absPath}.`);
@@ -101,6 +114,14 @@ export function loadMcpConfig(configPath: string): McpConfigFile {
         `Remote MCP server "${name}" uses "url" (${record.url}), which is not supported yet (mcp-siphon currently supports stdio downstreams only).`
       );
     }
+    if (
+      typeof record.transport === "string" &&
+      record.transport !== "stdio"
+    ) {
+      throw new Error(
+        `Remote MCP server "${name}" uses transport "${record.transport}", which is not supported yet (mcp-siphon currently supports stdio downstreams only).`
+      );
+    }
     if (typeof record.command !== "string") {
       throw new Error(
         `Invalid server entry "${name}" in ${absPath}: missing string "command".`
@@ -108,7 +129,7 @@ export function loadMcpConfig(configPath: string): McpConfigFile {
     }
   }
 
-  return parsed as McpConfigFile;
+  return { mcpServers: servers as Record<string, DownstreamServerConfig> };
 }
 
 /**

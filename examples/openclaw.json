@@ -1,0 +1,15 @@
+{
+  "mcp": {
+    "servers": {
+      "siphon": {
+        "command": "node",
+        "args": [
+          "/abs/path/to/MCP-SIPHON/dist/index.js",
+          "--config",
+          "/abs/path/to/upstream-mcp.json"
+        ],
+        "transport": "stdio"
+      }
+    }
+  }
+}

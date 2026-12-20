@@ -76,15 +76,34 @@ npm install
 npm run build
 ```
 
-2. Auto-wrap your AI app's existing MCP servers (Cursor, Claude Desktop, Antigravity, Windsurf):
+2. Auto-wrap your AI app's existing MCP servers (**OpenClaw**, Cursor, Claude Desktop, Antigravity, Windsurf):
 
 ```bash
 node dist/index.js --init
 ```
 
-`--init` creates a `0600` backup (`<config>.backup.json`), writes upstream configs atomically with `0600` permissions, and never logs `env` values. Undo anytime with `node dist/index.js --restore`.
+`--init` creates a `0600` backup (`<config>.backup.json`), wraps local `stdio` servers (preserving remote HTTP/SSE servers untouched), writes upstream configs atomically with `0600` permissions, and never logs `env` values. Undo anytime with `node dist/index.js --restore`.
 
-3. Restart or reload your AI app.
+3. Restart or reload your AI app (for OpenClaw: `openclaw gateway restart`).
+
+### OpenClaw Setup & Triage Skill
+
+`mcp-siphon` supports OpenClaw's `~/.openclaw/openclaw.json` (`mcp.servers`) format natively:
+
+```bash
+# 1. Wrap your configured stdio servers in ~/.openclaw/openclaw.json
+node dist/index.js --init
+
+# 2. Install the triage skill so OpenClaw extracts fields/errors instead of calling sieve_raw blindly
+mkdir -p ~/.openclaw/skills/mcp-siphon-triage
+cp skills/mcp-siphon-triage/SKILL.md ~/.openclaw/skills/mcp-siphon-triage/SKILL.md
+
+# 3. Restart the gateway and verify MCP connectivity
+openclaw gateway restart
+openclaw mcp status --verbose
+```
+
+See [examples/openclaw.json](examples/openclaw.json) for manual `mcp.servers` configuration and [skills/mcp-siphon-triage/SKILL.md](skills/mcp-siphon-triage/SKILL.md) for the triage workflow.
 
 <details>
 <summary>Manual MCP config (if you prefer configuring by hand)</summary>

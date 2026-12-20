@@ -22,13 +22,21 @@ function writeFileAtomic(
   renameSync(tmpPath, targetPath);
 }
 
+export type ServerMapKeyPath = "mcpServers" | "mcp.servers";
+
 export interface ClientTarget {
   label: string;
   configPath: string;
+  keyPath?: ServerMapKeyPath;
 }
 
 export function getDefaultClientTargets(home: string = homedir()): ClientTarget[] {
   return [
+    {
+      label: "OpenClaw",
+      configPath: join(home, ".openclaw", "openclaw.json"),
+      keyPath: "mcp.servers",
+    },
     { label: "Cursor", configPath: join(home, ".cursor", "mcp.json") },
     {
       label: "Claude Desktop (macOS)",
@@ -76,7 +84,61 @@ export interface InitResultItem {
 function isStdioServerEntry(entry: unknown): boolean {
   if (typeof entry !== "object" || entry === null) return false;
   const rec = entry as Record<string, unknown>;
-  return typeof rec.command === "string" && typeof rec.url !== "string";
+  const transportOk =
+    rec.transport === undefined || rec.transport === "stdio";
+  return (
+    typeof rec.command === "string" &&
+    typeof rec.url !== "string" &&
+    transportOk
+  );
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function resolveKeyPath(
+  parsed: Record<string, unknown>,
+  preferred?: ServerMapKeyPath
+): ServerMapKeyPath {
+  if (preferred) return preferred;
+  if (!isPlainRecord(parsed.mcpServers) && isPlainRecord(parsed.mcp) && isPlainRecord(parsed.mcp.servers)) {
+    return "mcp.servers";
+  }
+  return "mcpServers";
+}
+
+function readServerMap(
+  parsed: Record<string, unknown>,
+  keyPath: ServerMapKeyPath
+): Record<string, unknown> | undefined {
+  if (keyPath === "mcp.servers") {
+    return isPlainRecord(parsed.mcp) && isPlainRecord(parsed.mcp.servers)
+      ? parsed.mcp.servers
+      : undefined;
+  }
+  return isPlainRecord(parsed.mcpServers) ? parsed.mcpServers : undefined;
+}
+
+function writeServerMap(
+  parsed: Record<string, unknown>,
+  keyPath: ServerMapKeyPath,
+  nextServers: Record<string, unknown>
+): Record<string, unknown> {
+  if (keyPath === "mcp.servers") {
+    const existingMcp = isPlainRecord(parsed.mcp) ? parsed.mcp : {};
+    return {
+      ...parsed,
+      mcp: {
+        ...existingMcp,
+        servers: nextServers,
+      },
+    };
+  }
+  return {
+    ...parsed,
+    mcpServers: nextServers,
+  };
 }
 
 export function wrapClientConfig(params: {
@@ -85,6 +147,7 @@ export function wrapClientConfig(params: {
   siphonDir: string;
   entrypointPath: string;
   threshold?: number;
+  keyPath?: ServerMapKeyPath;
 }): InitResultItem {
   const { label, configPath, siphonDir, entrypointPath, threshold } = params;
 
@@ -111,21 +174,18 @@ export function wrapClientConfig(params: {
     };
   }
 
-  const servers = parsed.mcpServers;
-  if (
-    typeof servers !== "object" ||
-    servers === null ||
-    Object.keys(servers).length === 0
-  ) {
+  const effectiveKeyPath = resolveKeyPath(parsed, params.keyPath);
+  const servers = readServerMap(parsed, effectiveKeyPath);
+  if (!servers || Object.keys(servers).length === 0) {
     return {
       label,
       configPath,
       status: "skipped_empty",
-      message: "No mcpServers configured.",
+      message: `No ${effectiveKeyPath} configured.`,
     };
   }
 
-  const serverMap = servers as Record<string, unknown>;
+  const serverMap = servers;
   if ("siphon" in serverMap || "mcp-siphon" in serverMap) {
     return {
       label,
@@ -187,16 +247,18 @@ export function wrapClientConfig(params: {
     args.push("--threshold", String(threshold));
   }
 
-  const updated: Record<string, unknown> = {
-    ...parsed,
-    mcpServers: {
-      ...preservedServers,
-      siphon: {
-        command: process.execPath,
-        args,
-      },
-    },
+  const siphonEntry: Record<string, unknown> = {
+    command: process.execPath,
+    args,
   };
+  if (effectiveKeyPath === "mcp.servers") {
+    siphonEntry.transport = "stdio";
+  }
+
+  const updated = writeServerMap(parsed, effectiveKeyPath, {
+    ...preservedServers,
+    siphon: siphonEntry,
+  });
 
   writeFileAtomic(configPath, JSON.stringify(updated, null, 2) + "\n", 0o600);
 
@@ -214,6 +276,7 @@ export function wrapClientConfig(params: {
 export function restoreClientConfig(params: {
   label: string;
   configPath: string;
+  keyPath?: ServerMapKeyPath;
 }): { label: string; restored: boolean; message: string } {
   const { label, configPath } = params;
   if (!existsSync(configPath)) {
@@ -230,12 +293,17 @@ export function restoreClientConfig(params: {
     return { label, restored: false, message: "Failed to parse current config." };
   }
 
-  const currentServers = current.mcpServers;
-  if (typeof currentServers !== "object" || currentServers === null) {
-    return { label, restored: false, message: "No mcpServers in current config." };
+  const effectiveKeyPath = resolveKeyPath(current, params.keyPath);
+  const currentServers = readServerMap(current, effectiveKeyPath);
+  if (!currentServers) {
+    return {
+      label,
+      restored: false,
+      message: `No ${effectiveKeyPath} in current config.`,
+    };
   }
 
-  const serverMap = { ...(currentServers as Record<string, unknown>) };
+  const serverMap = { ...currentServers };
   const siphonEntry = (serverMap.siphon ?? serverMap["mcp-siphon"]) as
     | { args?: unknown[] }
     | undefined;
@@ -259,15 +327,21 @@ export function restoreClientConfig(params: {
 
   const backupPath = `${configPath}.backup.json`;
   if (upstreamPath && existsSync(upstreamPath)) {
-    const up = JSON.parse(readFileSync(upstreamPath, "utf8")) as {
-      mcpServers?: Record<string, unknown>;
-    };
-    upstreamServers = up.mcpServers ?? {};
+    const up = JSON.parse(
+      readFileSync(upstreamPath, "utf8")
+    ) as Record<string, unknown>;
+    upstreamServers =
+      readServerMap(up, "mcpServers") ??
+      readServerMap(up, "mcp.servers") ??
+      {};
   } else if (existsSync(backupPath)) {
-    const bak = JSON.parse(readFileSync(backupPath, "utf8")) as {
-      mcpServers?: Record<string, unknown>;
-    };
-    upstreamServers = bak.mcpServers ?? {};
+    const bak = JSON.parse(
+      readFileSync(backupPath, "utf8")
+    ) as Record<string, unknown>;
+    upstreamServers =
+      readServerMap(bak, effectiveKeyPath) ??
+      readServerMap(bak, "mcpServers") ??
+      {};
   } else {
     return { label, restored: false, message: "No upstream or backup found." };
   }
@@ -276,13 +350,10 @@ export function restoreClientConfig(params: {
   delete serverMap["mcp-siphon"];
 
   // Merge restored upstream servers with any post-install servers & top-level keys.
-  const mergedConfig: Record<string, unknown> = {
-    ...current,
-    mcpServers: {
-      ...upstreamServers,
-      ...serverMap,
-    },
-  };
+  const mergedConfig = writeServerMap(current, effectiveKeyPath, {
+    ...upstreamServers,
+    ...serverMap,
+  });
 
   writeFileAtomic(
     configPath,
@@ -317,6 +388,7 @@ export function runInitCli(params: {
       siphonDir,
       entrypointPath,
       threshold: params.threshold,
+      keyPath: t.keyPath,
     })
   );
 }
