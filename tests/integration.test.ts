@@ -27,6 +27,7 @@ describe("real stdio MCP integration", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cliPath, "--config", configPath, "--threshold", "300"],
+      cwd: tempDir,
     });
 
     const client = new Client(

@@ -1,8 +1,14 @@
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { SieveCache, StatsTracker } from "../cache.js";
 import { capHelperOutput, resolveCacheEntry, withWorkerSlot } from "./common.js";
 
 const DEFAULT_QUERY_TIMEOUT_MS = 1000;
+const requireFromModule = createRequire(import.meta.url);
+const JMESPATH_MODULE_URL = pathToFileURL(
+  requireFromModule.resolve("@jmespath-community/jmespath")
+).href;
 
 export interface SieveQueryArgs {
   id: string;
@@ -11,10 +17,10 @@ export interface SieveQueryArgs {
 
 const JMESPATH_WORKER_SRC = `
 import { parentPort, workerData } from "node:worker_threads";
-import { search } from "@jmespath-community/jmespath";
 
-const { data, expr } = workerData;
+const { data, expr, jmespathUrl } = workerData;
 try {
+  const { search } = await import(jmespathUrl);
   const result = search(data, expr);
   const formatted = result === undefined ? "null" : JSON.stringify(result, null, 2);
   parentPort.postMessage({ ok: true, formatted });
@@ -38,7 +44,7 @@ function runJmespathInWorker(
       new Promise((resolve) => {
         const worker = new Worker(JMESPATH_WORKER_SRC, {
           eval: true,
-          workerData: { data, expr },
+          workerData: { data, expr, jmespathUrl: JMESPATH_MODULE_URL },
         });
 
         let settled = false;
